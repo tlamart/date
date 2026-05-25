@@ -11,6 +11,19 @@
   --right: #157f3b;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111417;
+  --panel: #1b2024;
+  --text: #f3f6f8;
+  --muted: #aab4bd;
+  --line: #3a444d;
+  --accent: #31a6b1;
+  --accent-dark: #25848d;
+  --wrong: #f97066;
+  --right: #47cd89;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -26,6 +39,13 @@ body {
     var(--bg);
 }
 
+:root[data-theme="dark"] body {
+  background:
+    linear-gradient(135deg, rgba(49, 166, 177, 0.16), transparent 34%),
+    linear-gradient(315deg, rgba(249, 112, 102, 0.12), transparent 34%),
+    var(--bg);
+}
+
 button {
   font: inherit;
 }
@@ -38,9 +58,131 @@ button {
 }
 
 .quiz {
+  position: relative;
   width: min(100%, 820px);
   padding: clamp(8px, 4vw, 24px);
   text-align: center;
+}
+
+.settings-shell {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  width: min(100%, 460px);
+  margin: 0 auto 32px;
+  z-index: 20;
+}
+
+.settings-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: #ffffff;
+  background: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: 1.35rem;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.settings-button span {
+  display: block;
+  transition: transform 220ms ease;
+}
+
+.settings-button:hover,
+.settings-button:focus-visible,
+.settings-button[aria-expanded="true"] {
+  color: #ffffff;
+  background: var(--accent-dark);
+  outline: none;
+}
+
+.settings-button:hover {
+  transform: translateY(-1px);
+}
+
+.settings-button[aria-expanded="true"] span {
+  transform: rotate(45deg);
+}
+
+:root[data-theme="dark"] .settings-button:hover,
+:root[data-theme="dark"] .settings-button:focus-visible,
+:root[data-theme="dark"] .settings-button[aria-expanded="true"] {
+  background: var(--accent-dark);
+}
+
+.settings-menu {
+  position: absolute;
+  top: 0;
+  right: 54px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 60px);
+  min-height: 46px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 250, 240, 0.92);
+  box-shadow: 0 12px 24px rgba(31, 41, 51, 0.14);
+  overflow: hidden;
+  animation: settingsTrayIn 180ms ease both;
+  transform-origin: right center;
+}
+
+:root[data-theme="dark"] .settings-menu {
+  background: rgba(27, 32, 36, 0.94);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.32);
+}
+
+.settings-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  min-width: 34px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.settings-item:hover,
+.settings-item:focus-visible {
+  background: #edf8f9;
+  outline: none;
+}
+
+:root[data-theme="dark"] .settings-item:hover,
+:root[data-theme="dark"] .settings-item:focus-visible {
+  background: #21353a;
+}
+
+@keyframes settingsTrayIn {
+  from {
+    opacity: 0;
+    transform: translateX(10px) scaleX(0.92);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
 }
 
 .stats {
@@ -111,12 +253,23 @@ button {
   transition: transform 150ms ease, border-color 150ms ease, background 150ms ease;
 }
 
+:root[data-theme="dark"] .day-button,
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] .room-pill {
+  background: var(--panel);
+}
+
 .day-button:hover,
 .day-button:focus-visible {
   border-color: var(--accent);
   background: #edf8f9;
   outline: none;
   transform: translateY(-1px);
+}
+
+:root[data-theme="dark"] .day-button:hover,
+:root[data-theme="dark"] .day-button:focus-visible {
+  background: #21353a;
 }
 
 .day-button:disabled {
@@ -216,6 +369,11 @@ button {
   font-weight: 700;
 }
 
+.control-button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
 .icon-button {
   min-width: 46px;
   width: 46px;
@@ -261,6 +419,11 @@ input {
   font: inherit;
 }
 
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] .room-pill {
+  background: var(--panel);
+}
+
 input:focus-visible {
   border-color: var(--accent);
   outline: none;
@@ -270,6 +433,11 @@ input:focus-visible {
   display: flex;
   justify-content: center;
   margin-bottom: 10px;
+}
+
+.form-home {
+  justify-content: flex-start;
+  margin: 0 0 14px;
 }
 
 .join-row {
@@ -282,6 +450,21 @@ input:focus-visible {
   min-height: 46px;
   min-width: 96px;
   padding: 0 16px;
+}
+
+.ready-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto 14px;
+  width: fit-content;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.ready-toggle input {
+  width: 20px;
+  min-height: 20px;
 }
 
 .room-code {
@@ -308,14 +491,16 @@ input:focus-visible {
   margin-bottom: 16px;
 }
 
-.player-list {
+.player-list,
+.ranking-list {
   display: grid;
   gap: 8px;
   margin: 0 auto 24px;
   max-width: 560px;
 }
 
-.player-row {
+.player-row,
+.ranking-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
@@ -326,6 +511,21 @@ input:focus-visible {
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.72);
   text-align: left;
+}
+
+:root[data-theme="dark"] .player-row,
+:root[data-theme="dark"] .ranking-row {
+  background: rgba(27, 32, 36, 0.78);
+}
+
+.ranking-row {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.ranking-place {
+  color: var(--accent);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .player-name {
@@ -352,15 +552,25 @@ input:focus-visible {
     grid-template-columns: 1fr;
   }
 
+  .settings-menu {
+    right: 54px;
+  }
+
+  .settings-item span:last-child {
+    display: none;
+  }
+
   .days {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .player-row {
+  .player-row,
+  .ranking-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .player-status {
+  .player-status,
+  .ranking-place {
     grid-column: 1 / -1;
   }
 }

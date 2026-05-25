@@ -3,15 +3,18 @@ import test from "node:test";
 import {
   applyAnswer,
   chooseBestGuess,
+  clampRoundCount,
   createRoomCode,
   createSeededRandom,
   daysInMonth,
   formatCorrectRatio,
+  getAverageCorrectAnswerTime,
   getCorrectRatio,
   getWeekdayName,
   isLeapYear,
   makeDateChallenge,
   makeRandomDate,
+  rankMultiplayerPlayers,
 } from "./index";
 
 test("calculates leap years by Gregorian rules", () => {
@@ -110,4 +113,57 @@ test("best guess helper keeps the fastest guess", () => {
     elapsedTime: 800,
     dateLabel: "3 janvier 2000",
   });
+});
+
+test("round count is clamped to multiplayer limits", () => {
+  assert.equal(clampRoundCount(-3), 1);
+  assert.equal(clampRoundCount(0), 1);
+  assert.equal(clampRoundCount(4.6), 5);
+  assert.equal(clampRoundCount(11), 10);
+  assert.equal(clampRoundCount(Number.NaN), 10);
+});
+
+test("average correct answer time returns null without correct answers", () => {
+  assert.equal(getAverageCorrectAnswerTime([]), null);
+  assert.equal(getAverageCorrectAnswerTime([1000, 2000, 3000]), 2000);
+});
+
+test("multiplayer ranking sorts by score then average correct time", () => {
+  const rankings = rankMultiplayerPlayers([
+    {
+      id: "slow",
+      name: "Slow",
+      correctAnswers: 2,
+      wrongAnswers: 1,
+      correctAnswerTimesMs: [2000, 3000],
+    },
+    {
+      id: "fast",
+      name: "Fast",
+      correctAnswers: 2,
+      wrongAnswers: 2,
+      correctAnswerTimesMs: [1000, 1200],
+    },
+    {
+      id: "less",
+      name: "Less",
+      correctAnswers: 1,
+      wrongAnswers: 0,
+      correctAnswerTimesMs: [500],
+    },
+    {
+      id: "none",
+      name: "None",
+      correctAnswers: 0,
+      wrongAnswers: 3,
+      correctAnswerTimesMs: [],
+    },
+  ]);
+
+  assert.deepEqual(
+    rankings.map((entry) => entry.playerId),
+    ["fast", "slow", "less", "none"],
+  );
+  assert.equal(rankings[0].averageCorrectTimeMs, 1100);
+  assert.equal(rankings[3].averageCorrectTimeMs, null);
 });

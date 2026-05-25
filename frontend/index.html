@@ -3,6 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+      (() => {
+        const storedTheme = window.localStorage.getItem("themePreference");
+        document.documentElement.dataset.theme =
+          storedTheme === "dark" ? "dark" : "light";
+      })();
+    </script>
     <title>Jour de la semaine</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   </head>

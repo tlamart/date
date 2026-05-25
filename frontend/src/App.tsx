@@ -21,14 +21,32 @@ import {
 import { ModeMenu } from "./components/ModeMenu";
 import { MultiplayerView } from "./components/MultiplayerView";
 import { SoloGame } from "./components/SoloGame";
+import { createAudioController } from "./audio";
 
 const nextRoundDelay = 450;
 
 type ResultState = "idle" | "success" | "error" | "done";
 type Screen = "menu" | "game" | "multiplayer";
 type GameKind = "solo" | "challenge";
+type ThemePreference = "light" | "dark";
 function isTimedMode(mode: ModeName) {
   return modes[mode].duration !== null;
+}
+
+function readStoredBoolean(key: string, fallback: boolean) {
+  return window.localStorage.getItem(key) === null
+    ? fallback
+    : window.localStorage.getItem(key) === "true";
+}
+
+function readStoredThemePreference(): ThemePreference {
+  const storedPreference = window.localStorage.getItem("themePreference");
+
+  if (storedPreference === "light" || storedPreference === "dark") {
+    return storedPreference;
+  }
+
+  return "light";
 }
 
 export function App() {
@@ -36,6 +54,7 @@ export function App() {
     () => io({ autoConnect: false }),
     [],
   );
+  const audio = useMemo(() => createAudioController(), []);
   const [screen, setScreen] = useState<Screen>("menu");
   const [gameKind, setGameKind] = useState<GameKind>("solo");
   const [challengeSeed, setChallengeSeed] = useState<string | null>(null);
@@ -66,6 +85,16 @@ export function App() {
     useState<WeekdayName | null>(null);
   const [multiplayerAnswerResult, setMultiplayerAnswerResult] =
     useState<SubmitAnswerResult | null>(null);
+  const [systemSoundEnabled, setSystemSoundEnabled] = useState(() =>
+    readStoredBoolean("systemSoundEnabled", true),
+  );
+  const [musicEnabled, setMusicEnabled] = useState(() =>
+    readStoredBoolean("musicEnabled", false),
+  );
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
+    readStoredThemePreference(),
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const nextRoundTimeout = useRef<number | null>(null);
   const timedRandom = useRef<(() => number) | null>(null);
@@ -89,11 +118,14 @@ export function App() {
   }, []);
 
   const openMultiplayer = useCallback(() => {
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
     clearNextRound();
     setTimerActive(false);
     setScreen("multiplayer");
     setMultiplayerError("");
-  }, [clearNextRound]);
+  }, [audio, clearNextRound, systemSoundEnabled]);
 
   const ensureSocketConnected = useCallback(() => {
     if (!socket.connected) {
@@ -102,8 +134,11 @@ export function App() {
   }, [socket]);
 
   const revealDate = useCallback(() => {
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
     setDateHidden(false);
-  }, []);
+  }, [audio, systemSoundEnabled]);
 
   const buildChallengeUrl = useCallback((seed: string) => {
     const url = new URL(window.location.href);
@@ -238,7 +273,10 @@ export function App() {
     setTimedFinished(true);
     setResultText("Time's up");
     setResultState("done");
-  }, [clearNextRound, mode.duration]);
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
+  }, [audio, clearNextRound, mode.duration, systemSoundEnabled]);
 
   const startUnlimitedRound = useCallback(() => {
     setScreen("game");
@@ -256,6 +294,9 @@ export function App() {
 
   const startMode = useCallback(
     (modeName: ModeName) => {
+      if (systemSoundEnabled) {
+        audio.playSystem();
+      }
       clearNextRound();
       setGameKind("solo");
       setChallengeSeed(null);
@@ -296,10 +337,13 @@ export function App() {
       setResultState("idle");
       setRoundStartElapsedTime(0);
     },
-    [clearNextRound],
+    [audio, clearNextRound, systemSoundEnabled],
   );
 
   const showMenu = useCallback(() => {
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
     clearNextRound();
     setScreen("menu");
     setGameKind("solo");
@@ -311,7 +355,7 @@ export function App() {
     setTimedFinished(false);
     setResultText("");
     setResultState("idle");
-  }, [clearNextRound]);
+  }, [audio, clearNextRound, systemSoundEnabled]);
 
   const leaveMultiplayerRoom = useCallback(() => {
     if (roomState !== null) {
@@ -331,16 +375,22 @@ export function App() {
       setSelectedDay(day);
 
       if (isCorrect) {
+        if (systemSoundEnabled) {
+          audio.playCorrect();
+        }
         setCorrectAnswers((value) => value + 1);
         setResultText("Correct");
         setResultState("success");
       } else {
+        if (systemSoundEnabled) {
+          audio.playWrong();
+        }
         setWrongAnswers((value) => value + 1);
         setResultText("Wrong");
         setResultState("error");
       }
     },
-    [],
+    [audio, systemSoundEnabled],
   );
 
   const handleGuess = useCallback(
@@ -403,8 +453,11 @@ export function App() {
 
     const url = buildChallengeUrl(challengeSeed);
     await copyText(url);
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
     setShareMessage("Share link copied");
-  }, [buildChallengeUrl, challengeSeed, copyText, currentDate]);
+  }, [audio, buildChallengeUrl, challengeSeed, copyText, currentDate, systemSoundEnabled]);
 
   const shareTwoMinutes = useCallback(async () => {
     if (timedChallengeSeed === null) {
@@ -412,8 +465,69 @@ export function App() {
     }
 
     await copyText(buildTwoMinutesUrl(timedChallengeSeed));
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
     setShareMessage("Share link copied");
-  }, [buildTwoMinutesUrl, copyText, timedChallengeSeed]);
+  }, [audio, buildTwoMinutesUrl, copyText, systemSoundEnabled, timedChallengeSeed]);
+
+  const toggleSystemSound = useCallback(() => {
+    setSystemSoundEnabled((enabled) => {
+      const nextEnabled = !enabled;
+      window.localStorage.setItem("systemSoundEnabled", String(nextEnabled));
+      if (nextEnabled) {
+        audio.playSystem();
+      }
+      return nextEnabled;
+    });
+  }, [audio]);
+
+  const toggleMusic = useCallback(() => {
+    setMusicEnabled((enabled) => {
+      const nextEnabled = !enabled;
+      window.localStorage.setItem("musicEnabled", String(nextEnabled));
+      if (systemSoundEnabled) {
+        audio.playSystem();
+      }
+      return nextEnabled;
+    });
+  }, [audio, systemSoundEnabled]);
+
+  const toggleThemePreference = useCallback(() => {
+    setThemePreference((preference) => {
+      const nextPreference = preference === "light" ? "dark" : "light";
+      window.localStorage.setItem("themePreference", nextPreference);
+      if (systemSoundEnabled) {
+        audio.playSystem();
+      }
+      return nextPreference;
+    });
+  }, [audio, systemSoundEnabled]);
+
+  const toggleSettings = useCallback(() => {
+    if (systemSoundEnabled) {
+      audio.playSystem();
+    }
+    setSettingsOpen((open) => !open);
+  }, [audio, systemSoundEnabled]);
+
+  useEffect(() => {
+    audio.setMusicEnabled(musicEnabled);
+
+    return () => {
+      audio.setMusicEnabled(false);
+    };
+  }, [audio, musicEnabled]);
+
+  useEffect(() => {
+    return () => {
+      audio.stop();
+    };
+  }, [audio]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = themePreference;
+  }, [themePreference]);
 
   useEffect(() => {
     if (!timerActive) {
@@ -562,8 +676,11 @@ export function App() {
       setPlayerId(ack.data.playerId);
       setRoomCodeInput(ack.data.roomCode);
       setRoomState(ack.data.state);
+      if (systemSoundEnabled) {
+        audio.playSystem();
+      }
     });
-  }, [ensureSocketConnected, playerName, socket]);
+  }, [audio, ensureSocketConnected, playerName, socket, systemSoundEnabled]);
 
   const joinMultiplayerRoom = useCallback(() => {
     ensureSocketConnected();
@@ -581,9 +698,12 @@ export function App() {
         setPlayerId(ack.data.playerId);
         setRoomCodeInput(ack.data.roomCode);
         setRoomState(ack.data.state);
+        if (systemSoundEnabled) {
+          audio.playSystem();
+        }
       },
     );
-  }, [ensureSocketConnected, playerName, roomCodeInput, socket]);
+  }, [audio, ensureSocketConnected, playerName, roomCodeInput, socket, systemSoundEnabled]);
 
   const startMultiplayerGame = useCallback(() => {
     if (roomState === null) {
@@ -598,8 +718,59 @@ export function App() {
       }
 
       setRoomState(ack.data);
+      if (systemSoundEnabled) {
+        audio.playSystem();
+      }
     });
-  }, [roomState, socket]);
+  }, [audio, roomState, socket, systemSoundEnabled]);
+
+  const setMultiplayerRoundCount = useCallback(
+    (roundCount: number) => {
+      if (roomState === null) {
+        return;
+      }
+
+      setMultiplayerError("");
+      socket.emit(
+        "setRoundCount",
+        { roomCode: roomState.code, roundCount },
+        (ack) => {
+          if (!ack.ok) {
+            setMultiplayerError(ack.error);
+            return;
+          }
+
+          setRoomState(ack.data);
+          if (systemSoundEnabled) {
+            audio.playSystem();
+          }
+        },
+      );
+    },
+    [audio, roomState, socket, systemSoundEnabled],
+  );
+
+  const setMultiplayerReady = useCallback(
+    (ready: boolean) => {
+      if (roomState === null) {
+        return;
+      }
+
+      setMultiplayerError("");
+      socket.emit("setReady", { roomCode: roomState.code, ready }, (ack) => {
+        if (!ack.ok) {
+          setMultiplayerError(ack.error);
+          return;
+        }
+
+        setRoomState(ack.data);
+        if (systemSoundEnabled) {
+          audio.playSystem();
+        }
+      });
+    },
+    [audio, roomState, socket, systemSoundEnabled],
+  );
 
   const submitMultiplayerAnswer = useCallback(
     (day: WeekdayName) => {
@@ -621,10 +792,17 @@ export function App() {
           }
 
           setMultiplayerAnswerResult(ack.data);
+          if (systemSoundEnabled) {
+            if (ack.data.correct) {
+              audio.playCorrect();
+            } else {
+              audio.playWrong();
+            }
+          }
         },
       );
     },
-    [roomState, selectedMultiplayerDay, socket],
+    [audio, roomState, selectedMultiplayerDay, socket, systemSoundEnabled],
   );
 
   const scoreText = useMemo(() => {
@@ -646,6 +824,53 @@ export function App() {
   return (
     <main className="app">
       <section className="quiz">
+        <div className="settings-shell">
+          <button
+            className="settings-button"
+            type="button"
+            aria-label="Settings"
+            aria-expanded={settingsOpen}
+            onClick={toggleSettings}
+          >
+            <span aria-hidden="true">⚙</span>
+          </button>
+          {settingsOpen ? (
+            <div className="settings-menu" role="menu" aria-label="Settings">
+              <button
+                className="settings-item"
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={systemSoundEnabled}
+                onClick={toggleSystemSound}
+              >
+                <span aria-hidden="true">{systemSoundEnabled ? "🔊" : "🔇"}</span>
+                <span>System sounds</span>
+              </button>
+              <button
+                className="settings-item"
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={musicEnabled}
+                onClick={toggleMusic}
+              >
+                <span aria-hidden="true">{musicEnabled ? "🎵" : "🎶"}</span>
+                <span>Music</span>
+              </button>
+              <button
+                className="settings-item"
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={themePreference === "dark"}
+                onClick={toggleThemePreference}
+              >
+                <span aria-hidden="true">
+                  {themePreference === "dark" ? "☾" : "☀"}
+                </span>
+                <span>{themePreference === "dark" ? "Dark theme" : "Light theme"}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
         {screen === "menu" ? (
           <ModeMenu onStartMode={startMode} onOpenMultiplayer={openMultiplayer} />
         ) : screen === "multiplayer" ? (
@@ -661,9 +886,11 @@ export function App() {
             onRoomCodeChange={setRoomCodeInput}
             onCreateRoom={createMultiplayerRoom}
             onJoinRoom={joinMultiplayerRoom}
+            onLeaveRoom={leaveMultiplayerRoom}
+            onSetReady={setMultiplayerReady}
+            onSetRoundCount={setMultiplayerRoundCount}
             onStartGame={startMultiplayerGame}
             onSubmitAnswer={submitMultiplayerAnswer}
-            onLeaveRoom={leaveMultiplayerRoom}
           />
         ) : (
           <SoloGame

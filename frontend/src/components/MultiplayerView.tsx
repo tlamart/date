@@ -1,5 +1,8 @@
 import {
   days,
+  formatElapsedTime,
+  maximumMultiplayerRounds,
+  minimumMultiplayerRounds,
   type MultiplayerRoomState,
   type SubmitAnswerResult,
   type WeekdayName,
@@ -17,9 +20,11 @@ type MultiplayerViewProps = {
   onRoomCodeChange: (code: string) => void;
   onCreateRoom: () => void;
   onJoinRoom: () => void;
+  onLeaveRoom: () => void;
+  onSetReady: (ready: boolean) => void;
+  onSetRoundCount: (roundCount: number) => void;
   onStartGame: () => void;
   onSubmitAnswer: (day: WeekdayName) => void;
-  onLeaveRoom: () => void;
 };
 
 export function MultiplayerView({
@@ -34,18 +39,32 @@ export function MultiplayerView({
   onRoomCodeChange,
   onCreateRoom,
   onJoinRoom,
+  onLeaveRoom,
+  onSetReady,
+  onSetRoundCount,
   onStartGame,
   onSubmitAnswer,
-  onLeaveRoom,
 }: MultiplayerViewProps) {
   const currentPlayer = roomState?.players.find((player) => player.id === playerId);
   const revealedAnswer =
     roomState?.currentRound?.revealedAnswer ?? answerResult?.correctAnswer ?? null;
   const hasAnswered = currentPlayer?.answered ?? false;
+  const isHost = roomState?.hostPlayerId === playerId;
+  const canStart =
+    roomState?.status === "lobby" &&
+    isHost &&
+    roomState.players
+      .filter((player) => player.connected)
+      .every((player) => player.ready);
 
   if (roomState === null) {
     return (
       <div className="multiplayer-panel">
+        <div className="end-controls form-home">
+          <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
+            <span aria-hidden="true">🏠</span>
+          </button>
+        </div>
         <div className="field-group">
           <label htmlFor="playerName">Name</label>
           <input
@@ -81,13 +100,38 @@ export function MultiplayerView({
     return (
       <div className="multiplayer-panel">
         <div className="room-code">{roomState.code}</div>
+        <div className="field-group">
+          <label htmlFor="roundCount">Rounds</label>
+          <input
+            id="roundCount"
+            min={minimumMultiplayerRounds}
+            max={maximumMultiplayerRounds}
+            type="number"
+            value={roomState.roundCount}
+            disabled={!isHost}
+            onChange={(event) => onSetRoundCount(Number(event.target.value))}
+          />
+        </div>
+        <label className="ready-toggle">
+          <input
+            type="checkbox"
+            checked={currentPlayer?.ready ?? false}
+            onChange={(event) => onSetReady(event.target.checked)}
+          />
+          Ready
+        </label>
         <PlayerList players={roomState.players} />
         {error.length > 0 ? <p className="result error">{error}</p> : null}
         <div className="end-controls">
           <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
             <span aria-hidden="true">🏠</span>
           </button>
-          <button className="control-button text-button" type="button" onClick={onStartGame}>
+          <button
+            className="control-button text-button"
+            type="button"
+            disabled={!canStart}
+            onClick={onStartGame}
+          >
             Start
           </button>
         </div>
@@ -100,15 +144,17 @@ export function MultiplayerView({
       <div className="multiplayer-panel">
         <div className="room-pill">{roomState.code}</div>
         <p className="result success">Game ended</p>
-        <PlayerList players={roomState.players} />
+        <RankingList rankings={roomState.rankings ?? []} />
         {error.length > 0 ? <p className="result error">{error}</p> : null}
         <div className="end-controls">
           <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
             <span aria-hidden="true">🏠</span>
           </button>
-          <button className="control-button text-button" type="button" onClick={onStartGame}>
-            Restart
-          </button>
+          {isHost ? (
+            <button className="control-button text-button" type="button" onClick={onStartGame}>
+              Restart
+            </button>
+          ) : null}
         </div>
       </div>
     );
@@ -119,7 +165,7 @@ export function MultiplayerView({
       <div className="multiplayer-top">
         <div className="room-pill">{roomState.code}</div>
         <div className="score">
-          Round {roomState.currentRound?.number ?? 0}
+          Round {roomState.currentRound?.number ?? 0}/{roomState.roundCount}
         </div>
       </div>
 
@@ -147,7 +193,7 @@ export function MultiplayerView({
               key={day}
               type="button"
               className={className}
-              disabled={hasAnswered}
+              disabled={hasAnswered || revealedAnswer !== null}
               onClick={() => onSubmitAnswer(day)}
             >
               {day}
@@ -161,6 +207,8 @@ export function MultiplayerView({
           ? answerResult.correct
             ? "Correct"
             : "Wrong"
+          : revealedAnswer !== null
+            ? "Round ended"
           : hasAnswered
             ? "Waiting for other players"
             : ""}
@@ -175,6 +223,31 @@ export function MultiplayerView({
   );
 }
 
+function RankingList({
+  rankings,
+}: {
+  rankings: NonNullable<MultiplayerRoomState["rankings"]>;
+}) {
+  return (
+    <div className="ranking-list">
+      {rankings.map((entry) => (
+        <div className="ranking-row" key={entry.playerId}>
+          <span className="ranking-place">#{entry.rank}</span>
+          <span className="player-name">{entry.name}</span>
+          <span className="player-score">
+            {entry.correctAnswers}/{entry.wrongAnswers}
+          </span>
+          <span className="player-status">
+            {entry.averageCorrectTimeMs === null
+              ? "No time"
+              : formatElapsedTime(entry.averageCorrectTimeMs)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function PlayerList({ players }: { players: MultiplayerRoomState["players"] }) {
   return (
     <div className="player-list">
@@ -185,7 +258,13 @@ function PlayerList({ players }: { players: MultiplayerRoomState["players"] }) {
             {player.correctAnswers}/{player.wrongAnswers}
           </span>
           <span className={`player-status${player.connected ? "" : " disconnected"}`}>
-            {player.connected ? (player.answered ? "Ready" : "Playing") : "Offline"}
+            {player.connected
+              ? player.ready
+                ? "Ready"
+                : player.answered
+                  ? "Answered"
+                  : "Waiting"
+              : "Offline"}
           </span>
         </div>
       ))}

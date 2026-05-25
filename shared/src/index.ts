@@ -73,22 +73,38 @@ export type MultiplayerPlayer = {
   name: string;
   correctAnswers: number;
   wrongAnswers: number;
+  correctAnswerTimesMs: number[];
   connected: boolean;
   answered: boolean;
+  ready: boolean;
 };
 
 export type MultiplayerRound = {
   number: number;
   date: QuizDate;
+  startedAt: number;
   revealedAnswer: WeekdayName | null;
+  winningPlayerId: string | null;
+};
+
+export type MultiplayerRankingEntry = {
+  rank: number;
+  playerId: string;
+  name: string;
+  correctAnswers: number;
+  wrongAnswers: number;
+  averageCorrectTimeMs: number | null;
 };
 
 export type MultiplayerRoomState = {
   code: string;
   status: MultiplayerRoomStatus;
+  hostPlayerId: string;
   maxPlayers: number;
+  roundCount: number;
   players: MultiplayerPlayer[];
   currentRound: MultiplayerRound | null;
+  rankings: MultiplayerRankingEntry[] | null;
 };
 
 export type MultiplayerAck<T = unknown> =
@@ -117,6 +133,16 @@ export type ReconnectRoomPayload = {
 
 export type RoomActionPayload = {
   roomCode: string;
+};
+
+export type SetRoundCountPayload = {
+  roomCode: string;
+  roundCount: number;
+};
+
+export type SetReadyPayload = {
+  roomCode: string;
+  ready: boolean;
 };
 
 export type SubmitAnswerPayload = {
@@ -155,6 +181,14 @@ export type ClientToServerEvents = {
     payload: ReconnectRoomPayload,
     callback: (ack: MultiplayerAck<JoinRoomResult>) => void,
   ) => void;
+  setRoundCount: (
+    payload: SetRoundCountPayload,
+    callback: (ack: MultiplayerAck<MultiplayerRoomState>) => void,
+  ) => void;
+  setReady: (
+    payload: SetReadyPayload,
+    callback: (ack: MultiplayerAck<MultiplayerRoomState>) => void,
+  ) => void;
   startGame: (
     payload: RoomActionPayload,
     callback: (ack: MultiplayerAck<MultiplayerRoomState>) => void,
@@ -171,6 +205,8 @@ export type ClientToServerEvents = {
 
 export const minimumYear = 1700;
 export const maximumYear = 2099;
+export const minimumMultiplayerRounds = 1;
+export const maximumMultiplayerRounds = 10;
 
 export function isLeapYear(year: number) {
   return year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
@@ -305,6 +341,64 @@ export function chooseBestGuess(
   }
 
   return candidate;
+}
+
+export function clampRoundCount(roundCount: number) {
+  if (!Number.isFinite(roundCount)) {
+    return maximumMultiplayerRounds;
+  }
+
+  return Math.min(
+    maximumMultiplayerRounds,
+    Math.max(minimumMultiplayerRounds, Math.round(roundCount)),
+  );
+}
+
+export function getAverageCorrectAnswerTime(times: number[]) {
+  if (times.length === 0) {
+    return null;
+  }
+
+  const total = times.reduce((sum, time) => sum + time, 0);
+  return total / times.length;
+}
+
+export function rankMultiplayerPlayers(
+  players: Pick<
+    MultiplayerPlayer,
+    "id" | "name" | "correctAnswers" | "wrongAnswers" | "correctAnswerTimesMs"
+  >[],
+): MultiplayerRankingEntry[] {
+  return [...players]
+    .map((player) => ({
+      rank: 0,
+      playerId: player.id,
+      name: player.name,
+      correctAnswers: player.correctAnswers,
+      wrongAnswers: player.wrongAnswers,
+      averageCorrectTimeMs: getAverageCorrectAnswerTime(
+        player.correctAnswerTimesMs,
+      ),
+    }))
+    .sort((left, right) => {
+      if (right.correctAnswers !== left.correctAnswers) {
+        return right.correctAnswers - left.correctAnswers;
+      }
+
+      const leftAverage = left.averageCorrectTimeMs ?? Number.POSITIVE_INFINITY;
+      const rightAverage =
+        right.averageCorrectTimeMs ?? Number.POSITIVE_INFINITY;
+
+      if (leftAverage !== rightAverage) {
+        return leftAverage - rightAverage;
+      }
+
+      return left.name.localeCompare(right.name);
+    })
+    .map((entry, index) => ({
+      ...entry,
+      rank: index + 1,
+    }));
 }
 
 export function formatElapsedTime(milliseconds: number) {
