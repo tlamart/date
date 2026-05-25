@@ -154,9 +154,25 @@ button {
   color: var(--wrong);
 }
 
+.best-guess {
+  min-height: 24px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.share-message {
+  min-height: 22px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
 .menu {
   display: grid;
-  grid-template-columns: repeat(4, minmax(80px, 1fr));
+  grid-template-columns: repeat(3, minmax(96px, 1fr));
   gap: 10px;
   width: min(100%, 460px);
   margin: 0 auto;
@@ -205,6 +221,10 @@ button {
   width: 46px;
   padding: 0;
   font-size: 1.35rem;
+}
+
+.reveal-button {
+  margin: -12px auto 18px;
 }
 
 .mode-button:hover,
@@ -329,7 +349,7 @@ input:focus-visible {
 
 @media (max-width: 620px) {
   .menu {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 
   .days {

@@ -20,7 +20,9 @@ import {
 
 const port = Number(process.env.PORT ?? 3001);
 const maxPlayers = 8;
+const maxRounds = 10;
 const revealDelay = 1200;
+const inactiveRoomTtl = 5 * 60 * 1000;
 
 type InternalRound = {
   number: number;
@@ -31,11 +33,13 @@ type InternalRound = {
 
 type InternalRoom = {
   code: string;
-  status: "lobby" | "playing";
+  status: "lobby" | "playing" | "finished";
   maxPlayers: number;
+  maxRounds: number;
   players: Map<string, MultiplayerPlayer>;
   currentRound: InternalRound | null;
   revealTimeout: NodeJS.Timeout | null;
+  cleanupTimeout: NodeJS.Timeout | null;
 };
 
 type InterServerEvents = Record<string, never>;
@@ -84,6 +88,28 @@ function emitRoom(room: InternalRoom) {
   io.to(room.code).emit("roomUpdated", serializeRoom(room));
 }
 
+function clearCleanup(room: InternalRoom) {
+  if (room.cleanupTimeout !== null) {
+    clearTimeout(room.cleanupTimeout);
+    room.cleanupTimeout = null;
+  }
+}
+
+function scheduleCleanup(room: InternalRoom) {
+  if (room.cleanupTimeout !== null) {
+    return;
+  }
+
+  room.cleanupTimeout = setTimeout(() => {
+    if (connectedPlayers(room).length === 0) {
+      if (room.revealTimeout !== null) {
+        clearTimeout(room.revealTimeout);
+      }
+      rooms.delete(room.code);
+    }
+  }, inactiveRoomTtl);
+}
+
 function ackError<T>(error: string): MultiplayerAck<T> {
   return {
     ok: false,
@@ -125,10 +151,27 @@ function startNextRound(room: InternalRoom) {
     room.revealTimeout = null;
   }
 
+  if (room.currentRound !== null && room.currentRound.number >= room.maxRounds) {
+    finishGame(room);
+    return;
+  }
+
   room.players.forEach((player) => {
     player.answered = false;
   });
   room.currentRound = makeRound(room.currentRound);
+  const state = serializeRoom(room);
+  io.to(room.code).emit("roundStarted", state);
+  emitRoom(room);
+}
+
+function finishGame(room: InternalRoom) {
+  room.status = "finished";
+  room.players.forEach((player) => {
+    player.answered = false;
+  });
+  const state = serializeRoom(room);
+  io.to(room.code).emit("gameEnded", state);
   emitRoom(room);
 }
 
@@ -181,10 +224,7 @@ function leaveCurrentRoom(socketId: string, roomCode: string | undefined) {
   }
 
   if (connectedPlayers(room).length === 0) {
-    if (room.revealTimeout !== null) {
-      clearTimeout(room.revealTimeout);
-    }
-    rooms.delete(room.code);
+    scheduleCleanup(room);
     return;
   }
 
@@ -211,9 +251,11 @@ io.on("connection", (socket) => {
       code,
       status: "lobby",
       maxPlayers,
+      maxRounds,
       players: new Map([[socket.id, player]]),
       currentRound: null,
       revealTimeout: null,
+      cleanupTimeout: null,
     };
 
     rooms.set(code, room);
@@ -233,6 +275,8 @@ io.on("connection", (socket) => {
       callback(ackError("Room not found."));
       return;
     }
+
+    clearCleanup(room);
 
     if (room.players.size >= room.maxPlayers) {
       callback(ackError("Room is full."));
@@ -256,6 +300,36 @@ io.on("connection", (socket) => {
 
     const state = serializeRoom(room);
     callback(ackOk({ roomCode: code, playerId: socket.id, state }));
+    emitRoom(room);
+  });
+
+  socket.on("reconnectRoom", (payload, callback) => {
+    const code = payload.roomCode.trim().toUpperCase();
+    const room = rooms.get(code);
+
+    if (room === undefined) {
+      callback(ackError("Room not found."));
+      return;
+    }
+
+    const player = room.players.get(payload.playerId);
+    if (player === undefined) {
+      callback(ackError("Player not found."));
+      return;
+    }
+
+    clearCleanup(room);
+    leaveCurrentRoom(socket.id, socket.data.roomCode);
+    room.players.delete(payload.playerId);
+    player.id = socket.id;
+    player.connected = true;
+    room.players.set(socket.id, player);
+    socket.data.roomCode = code;
+    socket.join(code);
+
+    const state = serializeRoom(room);
+    callback(ackOk({ roomCode: code, playerId: socket.id, state }));
+    maybeRevealRound(room);
     emitRoom(room);
   });
 

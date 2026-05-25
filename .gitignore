@@ -5,4 +5,3 @@ shared/dist/
 .DS_Store
 *.log
 *.tsbuildinfo
-*.md

@@ -6,6 +6,10 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "test": "node --import tsx --test src/*.test.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.22.3"
   }
 }

@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
-  days,
-  formatElapsedTime,
+  chooseBestGuess,
+  createChallengeSeed,
+  createSeededRandom,
+  formatCorrectRatio,
   getWeekdayName,
+  makeDateChallenge,
   makeRandomDate,
   modes,
   type ClientToServerEvents,
+  type BestGuess,
   type ModeName,
   type MultiplayerRoomState,
   type QuizDate,
@@ -14,12 +18,15 @@ import {
   type SubmitAnswerResult,
   type WeekdayName,
 } from "@date-trainer/shared";
+import { ModeMenu } from "./components/ModeMenu";
+import { MultiplayerView } from "./components/MultiplayerView";
+import { SoloGame } from "./components/SoloGame";
 
 const nextRoundDelay = 450;
 
 type ResultState = "idle" | "success" | "error" | "done";
 type Screen = "menu" | "game" | "multiplayer";
-
+type GameKind = "solo" | "challenge";
 function isTimedMode(mode: ModeName) {
   return modes[mode].duration !== null;
 }
@@ -30,6 +37,9 @@ export function App() {
     [],
   );
   const [screen, setScreen] = useState<Screen>("menu");
+  const [gameKind, setGameKind] = useState<GameKind>("solo");
+  const [challengeSeed, setChallengeSeed] = useState<string | null>(null);
+  const [timedChallengeSeed, setTimedChallengeSeed] = useState<string | null>(null);
   const [currentMode, setCurrentMode] = useState<ModeName>("unlimited");
   const [currentDate, setCurrentDate] = useState<QuizDate | null>(null);
   const [currentAnswer, setCurrentAnswer] = useState<WeekdayName>("Lundi");
@@ -38,7 +48,7 @@ export function App() {
   const [resultState, setResultState] = useState<ResultState>("idle");
   const [correctAnswers, setCorrectAnswers] = useState(0);
   const [wrongAnswers, setWrongAnswers] = useState(0);
-  const [shouldResetStreak, setShouldResetStreak] = useState(false);
+  const [bestGuess, setBestGuess] = useState<BestGuess>(null);
   const [dateHidden, setDateHidden] = useState(false);
   const [timerActive, setTimerActive] = useState(false);
   const [timerStartedAt, setTimerStartedAt] = useState(Date.now());
@@ -46,6 +56,7 @@ export function App() {
   const [roundStartElapsedTime, setRoundStartElapsedTime] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [timedFinished, setTimedFinished] = useState(false);
+  const [shareMessage, setShareMessage] = useState("");
   const [playerName, setPlayerName] = useState("Player");
   const [roomCodeInput, setRoomCodeInput] = useState("");
   const [multiplayerError, setMultiplayerError] = useState("");
@@ -57,6 +68,9 @@ export function App() {
     useState<SubmitAnswerResult | null>(null);
 
   const nextRoundTimeout = useRef<number | null>(null);
+  const timedRandom = useRef<(() => number) | null>(null);
+  const playerIdRef = useRef<string | null>(null);
+  const roomStateRef = useRef<MultiplayerRoomState | null>(null);
 
   const mode = modes[currentMode];
   const elapsedTime = timerActive ? elapsedBase + now - timerStartedAt : elapsedBase;
@@ -87,17 +101,117 @@ export function App() {
     }
   }, [socket]);
 
+  const revealDate = useCallback(() => {
+    setDateHidden(false);
+  }, []);
+
+  const buildChallengeUrl = useCallback((seed: string) => {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("challenge", seed);
+    return url.toString();
+  }, []);
+
+  const buildTwoMinutesUrl = useCallback((seed: string) => {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("twoMinutes", seed);
+    return url.toString();
+  }, []);
+
+  const copyText = useCallback(async (text: string) => {
+    if (navigator.clipboard !== undefined && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+
+    window.prompt("Share link", text);
+  }, []);
+
   const prepareDate = useCallback(() => {
-    const nextDate = makeRandomDate();
+    const challenge = makeDateChallenge();
+    setChallengeSeed(challenge.seed);
+    setCurrentDate(challenge.date);
+    setCurrentAnswer(challenge.answer);
+    setSelectedDay(null);
+    setDateHidden(false);
+    setShareMessage("");
+    setResultText("");
+    setResultState("idle");
+  }, []);
+
+  const prepareChallenge = useCallback((seed: string) => {
+    const challenge = makeDateChallenge(seed);
+    setCurrentDate(challenge.date);
+    setCurrentAnswer(challenge.answer);
+    setSelectedDay(null);
+    setDateHidden(false);
+    setShareMessage("");
+    setResultText("");
+    setResultState("idle");
+  }, []);
+
+  const prepareTimedDate = useCallback(() => {
+    const random = timedRandom.current ?? Math.random;
+    const nextDate = makeRandomDate(random);
     setCurrentDate(nextDate);
     setCurrentAnswer(
       getWeekdayName(nextDate.year, nextDate.monthIndex, nextDate.day),
     );
     setSelectedDay(null);
     setDateHidden(false);
+    setShareMessage("");
     setResultText("");
     setResultState("idle");
   }, []);
+
+  const startTwoMinutesChallenge = useCallback(
+    (seed: string) => {
+      clearNextRound();
+      setGameKind("solo");
+      setChallengeSeed(null);
+      setTimedChallengeSeed(seed);
+      setCurrentMode("twoMinutes");
+      setScreen("game");
+      setCorrectAnswers(0);
+      setWrongAnswers(0);
+      setBestGuess(null);
+      setTimedFinished(false);
+      setElapsedBase(0);
+      setTimerStartedAt(Date.now());
+      setNow(Date.now());
+      setTimerActive(true);
+      setRoundStartElapsedTime(0);
+      timedRandom.current = createSeededRandom(seed);
+      prepareTimedDate();
+    },
+    [clearNextRound, prepareTimedDate],
+  );
+
+  const startChallenge = useCallback(
+    (seed: string) => {
+      clearNextRound();
+      setGameKind("challenge");
+      setChallengeSeed(seed);
+      setTimedChallengeSeed(null);
+      timedRandom.current = null;
+      setCurrentMode("unlimited");
+      setScreen("game");
+      setCorrectAnswers(0);
+      setWrongAnswers(0);
+      setBestGuess(null);
+      setTimedFinished(false);
+      setElapsedBase(0);
+      setTimerStartedAt(Date.now());
+      setNow(Date.now());
+      setTimerActive(true);
+      setRoundStartElapsedTime(0);
+      prepareChallenge(seed);
+    },
+    [clearNextRound, prepareChallenge],
+  );
 
   const startTimer = useCallback((resetElapsedTime = false) => {
     const nextElapsedBase = resetElapsedTime ? 0 : elapsedBase;
@@ -128,49 +242,56 @@ export function App() {
 
   const startUnlimitedRound = useCallback(() => {
     setScreen("game");
+    setGameKind("solo");
+    setChallengeSeed(null);
+    setTimedChallengeSeed(null);
+    timedRandom.current = null;
     setTimedFinished(false);
     clearNextRound();
 
-    let nextRoundStart = elapsedBase;
-    if (shouldResetStreak) {
-      setCorrectAnswers(0);
-      setShouldResetStreak(false);
-      nextRoundStart = startTimer(true);
-    } else {
-      nextRoundStart = startTimer();
-    }
-
+    const nextRoundStart = startTimer();
     setRoundStartElapsedTime(nextRoundStart);
     prepareDate();
-  }, [
-    clearNextRound,
-    elapsedBase,
-    prepareDate,
-    shouldResetStreak,
-    startTimer,
-  ]);
+  }, [clearNextRound, prepareDate, startTimer]);
 
   const startMode = useCallback(
     (modeName: ModeName) => {
       clearNextRound();
+      setGameKind("solo");
+      setChallengeSeed(null);
+      setTimedChallengeSeed(null);
       setCurrentMode(modeName);
       setScreen("game");
       setCorrectAnswers(0);
       setWrongAnswers(0);
-      setShouldResetStreak(false);
+      setBestGuess(null);
       setTimedFinished(false);
       setElapsedBase(0);
       setTimerStartedAt(Date.now());
       setNow(Date.now());
       setTimerActive(true);
 
-      const nextDate = makeRandomDate();
-      setCurrentDate(nextDate);
-      setCurrentAnswer(
-        getWeekdayName(nextDate.year, nextDate.monthIndex, nextDate.day),
-      );
+      if (modeName === "unlimited") {
+        const challenge = makeDateChallenge();
+        setChallengeSeed(challenge.seed);
+        setCurrentDate(challenge.date);
+        setCurrentAnswer(challenge.answer);
+      } else {
+        const seed = createChallengeSeed();
+        const random = createSeededRandom(seed);
+        timedRandom.current = random;
+        setTimedChallengeSeed(seed);
+
+        const nextDate = makeRandomDate(random);
+        setCurrentDate(nextDate);
+        setCurrentAnswer(
+          getWeekdayName(nextDate.year, nextDate.monthIndex, nextDate.day),
+        );
+      }
+
       setSelectedDay(null);
       setDateHidden(false);
+      setShareMessage("");
       setResultText("");
       setResultState("idle");
       setRoundStartElapsedTime(0);
@@ -181,6 +302,10 @@ export function App() {
   const showMenu = useCallback(() => {
     clearNextRound();
     setScreen("menu");
+    setGameKind("solo");
+    setChallengeSeed(null);
+    setTimedChallengeSeed(null);
+    timedRandom.current = null;
     setTimerActive(false);
     setDateHidden(false);
     setTimedFinished(false);
@@ -238,25 +363,31 @@ export function App() {
             return;
           }
 
-          prepareDate();
+          prepareTimedDate();
         }, nextRoundDelay);
         return;
       }
 
-      stopTimer();
+      const stoppedElapsedTime = stopTimer();
 
-      if (!isCorrect) {
-        setElapsedBase(roundStartElapsedTime);
-        setShouldResetStreak(true);
+      if (isCorrect && currentDate !== null) {
+        const guessElapsedTime = stoppedElapsedTime - roundStartElapsedTime;
+        setBestGuess((currentBestGuess) => {
+          return chooseBestGuess(currentBestGuess, {
+            elapsedTime: guessElapsedTime,
+            dateLabel: currentDate.label,
+          });
+        });
       }
     },
     [
       currentAnswer,
+      currentDate,
       currentMode,
       elapsedBase,
       finishTimedMode,
       markAnswer,
-      prepareDate,
+      prepareTimedDate,
       roundStartElapsedTime,
       selectedDay,
       stopTimer,
@@ -264,6 +395,25 @@ export function App() {
       timerStartedAt,
     ],
   );
+
+  const shareCurrentDate = useCallback(async () => {
+    if (currentDate === null || challengeSeed === null) {
+      return;
+    }
+
+    const url = buildChallengeUrl(challengeSeed);
+    await copyText(url);
+    setShareMessage("Share link copied");
+  }, [buildChallengeUrl, challengeSeed, copyText, currentDate]);
+
+  const shareTwoMinutes = useCallback(async () => {
+    if (timedChallengeSeed === null) {
+      return;
+    }
+
+    await copyText(buildTwoMinutesUrl(timedChallengeSeed));
+    setShareMessage("Share link copied");
+  }, [buildTwoMinutesUrl, copyText, timedChallengeSeed]);
 
   useEffect(() => {
     if (!timerActive) {
@@ -310,17 +460,87 @@ export function App() {
   }, [currentDate, mode.hideDateAfter, screen, selectedDay]);
 
   useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const seed = searchParams.get("challenge");
+    if (seed !== null) {
+      startChallenge(seed);
+      return;
+    }
+
+    const twoMinutesSeed = searchParams.get("twoMinutes");
+    if (twoMinutesSeed === null) {
+      return;
+    }
+
+    startTwoMinutesChallenge(twoMinutesSeed);
+  }, [startChallenge, startTwoMinutesChallenge]);
+
+  useEffect(() => {
     socket.on("roomUpdated", (state) => {
       setRoomState(state);
+    });
+    socket.on("roundStarted", (state) => {
+      setRoomState(state);
+      setSelectedMultiplayerDay(null);
+      setMultiplayerAnswerResult(null);
     });
     socket.on("answerResult", (result) => {
       setMultiplayerAnswerResult(result);
     });
+    socket.on("gameEnded", (state) => {
+      setRoomState(state);
+      setSelectedMultiplayerDay(null);
+      setMultiplayerAnswerResult(null);
+    });
 
     return () => {
       socket.off("roomUpdated");
+      socket.off("roundStarted");
       socket.off("answerResult");
+      socket.off("gameEnded");
       socket.disconnect();
+    };
+  }, [socket]);
+
+  useEffect(() => {
+    playerIdRef.current = playerId;
+  }, [playerId]);
+
+  useEffect(() => {
+    roomStateRef.current = roomState;
+  }, [roomState]);
+
+  useEffect(() => {
+    const handleConnect = () => {
+      const currentPlayerId = playerIdRef.current;
+      const currentRoomState = roomStateRef.current;
+
+      if (currentPlayerId === null || currentRoomState === null) {
+        return;
+      }
+
+      socket.emit(
+        "reconnectRoom",
+        {
+          roomCode: currentRoomState.code,
+          playerId: currentPlayerId,
+        },
+        (ack) => {
+          if (!ack.ok) {
+            setMultiplayerError(ack.error);
+            return;
+          }
+
+          setPlayerId(ack.data.playerId);
+          setRoomState(ack.data.state);
+        },
+      );
+    };
+
+    socket.on("connect", handleConnect);
+
+    return () => {
+      socket.off("connect", handleConnect);
     };
   }, [socket]);
 
@@ -412,12 +632,14 @@ export function App() {
       return `Correct: ${correctAnswers} · Wrong: ${wrongAnswers}`;
     }
 
-    return `Good answers: ${correctAnswers}`;
+    const ratio = formatCorrectRatio({ correctAnswers, wrongAnswers });
+
+    return `Correct: ${correctAnswers} · Wrong: ${wrongAnswers} · Ratio: ${ratio}`;
   }, [correctAnswers, currentMode, wrongAnswers]);
 
   const timedMode = isTimedMode(currentMode);
   const showEndControls = timedFinished || (!timedMode && selectedDay !== null);
-  const showReplay = selectedDay === currentAnswer && !timedMode;
+  const showReplay = !timedMode && selectedDay !== null && gameKind === "solo";
   const showReset = !showReplay;
   const disableDayButtons = selectedDay !== null || timedFinished;
 
@@ -425,43 +647,7 @@ export function App() {
     <main className="app">
       <section className="quiz">
         {screen === "menu" ? (
-          <div className="menu" id="menu">
-            <button
-              className="mode-button"
-              type="button"
-              data-mode="unlimited"
-              aria-label="Unlimited guesses"
-              onClick={() => startMode("unlimited")}
-            >
-              <span aria-hidden="true">∞</span>
-            </button>
-            <button
-              className="mode-button"
-              type="button"
-              data-mode="twoMinutes"
-              aria-label="Two minute challenge"
-              onClick={() => startMode("twoMinutes")}
-            >
-              <span aria-hidden="true">⏳</span>
-            </button>
-            <button
-              className="mode-button"
-              type="button"
-              data-mode="hard"
-              aria-label="Hard mode"
-              onClick={() => startMode("hard")}
-            >
-              <span aria-hidden="true">🔥</span>
-            </button>
-            <button
-              className="mode-button"
-              type="button"
-              aria-label="Multiplayer"
-              onClick={openMultiplayer}
-            >
-              <span aria-hidden="true">👥</span>
-            </button>
-          </div>
+          <ModeMenu onStartMode={startMode} onOpenMultiplayer={openMultiplayer} />
         ) : screen === "multiplayer" ? (
           <MultiplayerView
             playerId={playerId}
@@ -480,273 +666,46 @@ export function App() {
             onLeaveRoom={leaveMultiplayerRoom}
           />
         ) : (
-          <>
-            <div className="stats" id="stats">
-              {timedMode ? (
-                <div className="timer" id="timer" aria-hidden="true">
-                  <div
-                    className="timer-fill"
-                    id="timerFill"
-                    style={{ transform: `scaleX(${timerProgress})` }}
-                  />
-                </div>
-              ) : selectedDay !== null ? (
-                <div className="elapsed-time" id="elapsedTime" aria-live="off">
-                  {formatElapsedTime(elapsedTime)}
-                </div>
-              ) : null}
-              <div className="score" id="score">
-                {scoreText}
-              </div>
-            </div>
+          <SoloGame
+            bestGuess={bestGuess}
+            currentAnswer={currentAnswer}
+            currentDate={currentDate}
+            dateHidden={dateHidden}
+            disableDayButtons={disableDayButtons}
+            elapsedTime={elapsedTime}
+            resultState={resultState}
+            resultText={resultText}
+            scoreText={scoreText}
+            selectedDay={selectedDay}
+            shareMessage={shareMessage}
+            showEndControls={showEndControls}
+            showReplay={showReplay}
+            showReset={showReset}
+            timedFinished={timedFinished}
+            timedMode={timedMode}
+            timerProgress={timerProgress}
+            onGuess={handleGuess}
+            onHome={showMenu}
+            onNext={startUnlimitedRound}
+            onReset={() => {
+              if (gameKind === "challenge" && challengeSeed !== null) {
+                startChallenge(challengeSeed);
+                return;
+              }
 
-            <div
-              className={`date-display${dateHidden ? " date-hidden" : ""}`}
-              id="dateDisplay"
-              aria-live="polite"
-            >
-              {currentDate?.label}
-            </div>
+              if (timedMode && timedChallengeSeed !== null) {
+                startTwoMinutesChallenge(timedChallengeSeed);
+                return;
+              }
 
-            <div className="days" id="dayButtons" aria-label="Choisir un jour de la semaine">
-              {days.map((day) => {
-                const isCorrectAnswer = selectedDay !== null && day === currentAnswer;
-                const isIncorrectSelection =
-                  selectedDay === day && selectedDay !== currentAnswer;
-                const className = [
-                  "day-button",
-                  isCorrectAnswer ? "correct" : "",
-                  isIncorrectSelection ? "incorrect" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    className={className}
-                    data-day={day}
-                    disabled={disableDayButtons}
-                    onClick={() => handleGuess(day)}
-                  >
-                    {day}
-                  </button>
-                );
-              })}
-            </div>
-
-            <p className={`result ${resultState}`} id="result" aria-live="polite">
-              {resultText}
-            </p>
-
-            {showEndControls ? (
-              <div className="end-controls" id="endControls">
-                <button
-                  className="control-button icon-button"
-                  id="homeButton"
-                  type="button"
-                  aria-label="Home"
-                  onClick={showMenu}
-                >
-                  <span aria-hidden="true">🏠</span>
-                </button>
-                {showReplay ? (
-                  <button
-                    className="control-button icon-button"
-                    id="replayButton"
-                    type="button"
-                    aria-label="Next date"
-                    onClick={startUnlimitedRound}
-                  >
-                    <span aria-hidden="true">⏭️</span>
-                  </button>
-                ) : null}
-                {showReset ? (
-                  <button
-                    className="control-button icon-button"
-                    id="resetButton"
-                    type="button"
-                    aria-label="Reset"
-                    onClick={() => startMode(currentMode)}
-                  >
-                    <span aria-hidden="true">🔄</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </>
+              startMode(currentMode);
+            }}
+            onRevealDate={revealDate}
+            onShareCurrentDate={shareCurrentDate}
+            onShareTwoMinutes={shareTwoMinutes}
+          />
         )}
       </section>
     </main>
-  );
-}
-
-type MultiplayerViewProps = {
-  playerId: string | null;
-  playerName: string;
-  roomCodeInput: string;
-  roomState: MultiplayerRoomState | null;
-  selectedDay: WeekdayName | null;
-  answerResult: SubmitAnswerResult | null;
-  error: string;
-  onPlayerNameChange: (name: string) => void;
-  onRoomCodeChange: (code: string) => void;
-  onCreateRoom: () => void;
-  onJoinRoom: () => void;
-  onStartGame: () => void;
-  onSubmitAnswer: (day: WeekdayName) => void;
-  onLeaveRoom: () => void;
-};
-
-function MultiplayerView({
-  playerId,
-  playerName,
-  roomCodeInput,
-  roomState,
-  selectedDay,
-  answerResult,
-  error,
-  onPlayerNameChange,
-  onRoomCodeChange,
-  onCreateRoom,
-  onJoinRoom,
-  onStartGame,
-  onSubmitAnswer,
-  onLeaveRoom,
-}: MultiplayerViewProps) {
-  const currentPlayer = roomState?.players.find((player) => player.id === playerId);
-  const revealedAnswer =
-    roomState?.currentRound?.revealedAnswer ?? answerResult?.correctAnswer ?? null;
-  const hasAnswered = currentPlayer?.answered ?? false;
-
-  if (roomState === null) {
-    return (
-      <div className="multiplayer-panel">
-        <div className="field-group">
-          <label htmlFor="playerName">Name</label>
-          <input
-            id="playerName"
-            maxLength={24}
-            value={playerName}
-            onChange={(event) => onPlayerNameChange(event.target.value)}
-          />
-        </div>
-        <div className="multiplayer-actions">
-          <button className="control-button text-button" type="button" onClick={onCreateRoom}>
-            Create room
-          </button>
-        </div>
-        <div className="join-row">
-          <input
-            aria-label="Room code"
-            maxLength={4}
-            placeholder="Code"
-            value={roomCodeInput}
-            onChange={(event) => onRoomCodeChange(event.target.value.toUpperCase())}
-          />
-          <button className="control-button text-button" type="button" onClick={onJoinRoom}>
-            Join
-          </button>
-        </div>
-        {error.length > 0 ? <p className="result error">{error}</p> : null}
-      </div>
-    );
-  }
-
-  if (roomState.status === "lobby") {
-    return (
-      <div className="multiplayer-panel">
-        <div className="room-code">{roomState.code}</div>
-        <PlayerList players={roomState.players} />
-        {error.length > 0 ? <p className="result error">{error}</p> : null}
-        <div className="end-controls">
-          <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
-            <span aria-hidden="true">🏠</span>
-          </button>
-          <button className="control-button text-button" type="button" onClick={onStartGame}>
-            Start
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <div className="multiplayer-top">
-        <div className="room-pill">{roomState.code}</div>
-        <div className="score">
-          Round {roomState.currentRound?.number ?? 0}
-        </div>
-      </div>
-
-      <PlayerList players={roomState.players} />
-
-      <div className="date-display" aria-live="polite">
-        {roomState.currentRound?.date.label}
-      </div>
-
-      <div className="days" aria-label="Choisir un jour de la semaine">
-        {days.map((day) => {
-          const isCorrectAnswer = revealedAnswer === day;
-          const isIncorrectSelection =
-            selectedDay === day && revealedAnswer !== null && selectedDay !== revealedAnswer;
-          const className = [
-            "day-button",
-            isCorrectAnswer ? "correct" : "",
-            isIncorrectSelection ? "incorrect" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-
-          return (
-            <button
-              key={day}
-              type="button"
-              className={className}
-              disabled={hasAnswered}
-              onClick={() => onSubmitAnswer(day)}
-            >
-              {day}
-            </button>
-          );
-        })}
-      </div>
-
-      <p className={`result ${answerResult?.correct ? "success" : answerResult ? "error" : ""}`}>
-        {answerResult
-          ? answerResult.correct
-            ? "Correct"
-            : "Wrong"
-          : hasAnswered
-            ? "Waiting for other players"
-            : ""}
-      </p>
-
-      <div className="end-controls">
-        <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
-          <span aria-hidden="true">🏠</span>
-        </button>
-      </div>
-    </>
-  );
-}
-
-function PlayerList({ players }: { players: MultiplayerRoomState["players"] }) {
-  return (
-    <div className="player-list">
-      {players.map((player) => (
-        <div className="player-row" key={player.id}>
-          <span className="player-name">{player.name}</span>
-          <span className="player-score">
-            {player.correctAnswers}/{player.wrongAnswers}
-          </span>
-          <span className={`player-status${player.connected ? "" : " disconnected"}`}>
-            {player.connected ? (player.answered ? "Ready" : "Playing") : "Offline"}
-          </span>
-        </div>
-      ))}
-    </div>
   );
 }

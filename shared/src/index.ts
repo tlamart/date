@@ -25,7 +25,7 @@ export const days = [
 
 export type WeekdayName = (typeof days)[number];
 
-export type ModeName = "unlimited" | "twoMinutes" | "hard";
+export type ModeName = "unlimited" | "twoMinutes";
 
 export type ModeConfig = {
   duration: number | null;
@@ -35,15 +35,11 @@ export type ModeConfig = {
 export const modes: Record<ModeName, ModeConfig> = {
   unlimited: {
     duration: null,
-    hideDateAfter: null,
+    hideDateAfter: 3 * 1000,
   },
   twoMinutes: {
     duration: 2 * 60 * 1000,
     hideDateAfter: null,
-  },
-  hard: {
-    duration: null,
-    hideDateAfter: 3 * 1000,
   },
 };
 
@@ -54,7 +50,23 @@ export type QuizDate = {
   label: string;
 };
 
-export type MultiplayerRoomStatus = "lobby" | "playing";
+export type DateChallenge = {
+  seed: string;
+  date: QuizDate;
+  answer: WeekdayName;
+};
+
+export type AnswerScore = {
+  correctAnswers: number;
+  wrongAnswers: number;
+};
+
+export type BestGuess = {
+  elapsedTime: number;
+  dateLabel: string;
+} | null;
+
+export type MultiplayerRoomStatus = "lobby" | "playing" | "finished";
 
 export type MultiplayerPlayer = {
   id: string;
@@ -98,6 +110,11 @@ export type JoinRoomPayload = {
   playerName: string;
 };
 
+export type ReconnectRoomPayload = {
+  roomCode: string;
+  playerId: string;
+};
+
 export type RoomActionPayload = {
   roomCode: string;
 };
@@ -120,7 +137,9 @@ export type SubmitAnswerResult = {
 
 export type ServerToClientEvents = {
   roomUpdated: (state: MultiplayerRoomState) => void;
+  roundStarted: (state: MultiplayerRoomState) => void;
   answerResult: (result: SubmitAnswerResult) => void;
+  gameEnded: (state: MultiplayerRoomState) => void;
 };
 
 export type ClientToServerEvents = {
@@ -130,6 +149,10 @@ export type ClientToServerEvents = {
   ) => void;
   joinRoom: (
     payload: JoinRoomPayload,
+    callback: (ack: MultiplayerAck<JoinRoomResult>) => void,
+  ) => void;
+  reconnectRoom: (
+    payload: ReconnectRoomPayload,
     callback: (ack: MultiplayerAck<JoinRoomResult>) => void,
   ) => void;
   startGame: (
@@ -198,6 +221,90 @@ export function makeRandomDate(random = Math.random): QuizDate {
     year,
     label: `${day} ${months[monthIndex]} ${formatYear(year)}`,
   };
+}
+
+export function createChallengeSeed(random = Math.random) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  let seed = "";
+
+  for (let index = 0; index < 10; index += 1) {
+    seed += alphabet[Math.floor(random() * alphabet.length)];
+  }
+
+  return seed;
+}
+
+export function createSeededRandom(seed: string) {
+  let hash = 2166136261;
+
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return () => {
+    hash += 0x6d2b79f5;
+    let value = hash;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function makeDateChallenge(seed = createChallengeSeed()): DateChallenge {
+  const date = makeRandomDate(createSeededRandom(seed));
+
+  return {
+    seed,
+    date,
+    answer: getWeekdayName(date.year, date.monthIndex, date.day),
+  };
+}
+
+export function countAnswers(score: AnswerScore) {
+  return score.correctAnswers + score.wrongAnswers;
+}
+
+export function getCorrectRatio(score: AnswerScore) {
+  const totalAnswers = countAnswers(score);
+
+  if (totalAnswers === 0) {
+    return 0;
+  }
+
+  return score.correctAnswers / totalAnswers;
+}
+
+export function formatCorrectRatio(score: AnswerScore) {
+  return `${Math.round(getCorrectRatio(score) * 100)}%`;
+}
+
+export function applyAnswer(score: AnswerScore, isCorrect: boolean): AnswerScore {
+  if (isCorrect) {
+    return {
+      ...score,
+      correctAnswers: score.correctAnswers + 1,
+    };
+  }
+
+  return {
+    ...score,
+    wrongAnswers: score.wrongAnswers + 1,
+  };
+}
+
+export function chooseBestGuess(
+  currentBestGuess: BestGuess,
+  candidate: Exclude<BestGuess, null>,
+): BestGuess {
+  if (
+    currentBestGuess !== null &&
+    currentBestGuess.elapsedTime <= candidate.elapsedTime
+  ) {
+    return currentBestGuess;
+  }
+
+  return candidate;
 }
 
 export function formatElapsedTime(milliseconds: number) {
