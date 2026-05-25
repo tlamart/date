@@ -1,0 +1,11 @@
+{
+  "name": "@date-trainer/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node src/index.js"
+  },
+  "dependencies": {
+    "@date-trainer/shared": "file:../shared"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+frontend/dist/
+shared/dist/
+.DS_Store
+*.log
+*.tsbuildinfo
+*.md

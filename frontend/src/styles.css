@@ -215,10 +215,6 @@ button {
   outline: none;
 }
 
-.hidden {
-  display: none;
-}
-
 @media (max-width: 620px) {
   .menu {
     grid-template-columns: 1fr;

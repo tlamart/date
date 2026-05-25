@@ -1,0 +1,15 @@
+{
+  "name": "date-trainer",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "shared",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm --workspace frontend run dev",
+    "build": "npm --workspace frontend run build",
+    "test": "npm --workspaces --if-present run test"
+  }
+}
