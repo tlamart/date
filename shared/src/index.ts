@@ -54,6 +54,98 @@ export type QuizDate = {
   label: string;
 };
 
+export type MultiplayerRoomStatus = "lobby" | "playing";
+
+export type MultiplayerPlayer = {
+  id: string;
+  name: string;
+  correctAnswers: number;
+  wrongAnswers: number;
+  connected: boolean;
+  answered: boolean;
+};
+
+export type MultiplayerRound = {
+  number: number;
+  date: QuizDate;
+  revealedAnswer: WeekdayName | null;
+};
+
+export type MultiplayerRoomState = {
+  code: string;
+  status: MultiplayerRoomStatus;
+  maxPlayers: number;
+  players: MultiplayerPlayer[];
+  currentRound: MultiplayerRound | null;
+};
+
+export type MultiplayerAck<T = unknown> =
+  | {
+      ok: true;
+      data: T;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type CreateRoomPayload = {
+  playerName: string;
+};
+
+export type JoinRoomPayload = {
+  roomCode: string;
+  playerName: string;
+};
+
+export type RoomActionPayload = {
+  roomCode: string;
+};
+
+export type SubmitAnswerPayload = {
+  roomCode: string;
+  answer: WeekdayName;
+};
+
+export type JoinRoomResult = {
+  roomCode: string;
+  playerId: string;
+  state: MultiplayerRoomState;
+};
+
+export type SubmitAnswerResult = {
+  correct: boolean;
+  correctAnswer: WeekdayName;
+};
+
+export type ServerToClientEvents = {
+  roomUpdated: (state: MultiplayerRoomState) => void;
+  answerResult: (result: SubmitAnswerResult) => void;
+};
+
+export type ClientToServerEvents = {
+  createRoom: (
+    payload: CreateRoomPayload,
+    callback: (ack: MultiplayerAck<JoinRoomResult>) => void,
+  ) => void;
+  joinRoom: (
+    payload: JoinRoomPayload,
+    callback: (ack: MultiplayerAck<JoinRoomResult>) => void,
+  ) => void;
+  startGame: (
+    payload: RoomActionPayload,
+    callback: (ack: MultiplayerAck<MultiplayerRoomState>) => void,
+  ) => void;
+  submitAnswer: (
+    payload: SubmitAnswerPayload,
+    callback: (ack: MultiplayerAck<SubmitAnswerResult>) => void,
+  ) => void;
+  leaveRoom: (
+    payload: RoomActionPayload,
+    callback: (ack: MultiplayerAck) => void,
+  ) => void;
+};
+
 export const minimumYear = 1700;
 export const maximumYear = 2099;
 
@@ -110,4 +202,15 @@ export function makeRandomDate(random = Math.random): QuizDate {
 
 export function formatElapsedTime(milliseconds: number) {
   return `${(milliseconds / 1000).toFixed(1)}s`;
+}
+
+export function createRoomCode(random = Math.random) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+
+  for (let index = 0; index < 4; index += 1) {
+    code += alphabet[Math.floor(random() * alphabet.length)];
+  }
+
+  return code;
 }

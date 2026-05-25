@@ -1,25 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { io, type Socket } from "socket.io-client";
 import {
   days,
   formatElapsedTime,
   getWeekdayName,
   makeRandomDate,
   modes,
+  type ClientToServerEvents,
   type ModeName,
+  type MultiplayerRoomState,
   type QuizDate,
+  type ServerToClientEvents,
+  type SubmitAnswerResult,
   type WeekdayName,
 } from "@date-trainer/shared";
 
 const nextRoundDelay = 450;
 
 type ResultState = "idle" | "success" | "error" | "done";
+type Screen = "menu" | "game" | "multiplayer";
 
 function isTimedMode(mode: ModeName) {
   return modes[mode].duration !== null;
 }
 
 export function App() {
-  const [screen, setScreen] = useState<"menu" | "game">("menu");
+  const socket = useMemo<Socket<ServerToClientEvents, ClientToServerEvents>>(
+    () => io({ autoConnect: false }),
+    [],
+  );
+  const [screen, setScreen] = useState<Screen>("menu");
   const [currentMode, setCurrentMode] = useState<ModeName>("unlimited");
   const [currentDate, setCurrentDate] = useState<QuizDate | null>(null);
   const [currentAnswer, setCurrentAnswer] = useState<WeekdayName>("Lundi");
@@ -36,6 +46,15 @@ export function App() {
   const [roundStartElapsedTime, setRoundStartElapsedTime] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [timedFinished, setTimedFinished] = useState(false);
+  const [playerName, setPlayerName] = useState("Player");
+  const [roomCodeInput, setRoomCodeInput] = useState("");
+  const [multiplayerError, setMultiplayerError] = useState("");
+  const [playerId, setPlayerId] = useState<string | null>(null);
+  const [roomState, setRoomState] = useState<MultiplayerRoomState | null>(null);
+  const [selectedMultiplayerDay, setSelectedMultiplayerDay] =
+    useState<WeekdayName | null>(null);
+  const [multiplayerAnswerResult, setMultiplayerAnswerResult] =
+    useState<SubmitAnswerResult | null>(null);
 
   const nextRoundTimeout = useRef<number | null>(null);
 
@@ -54,6 +73,19 @@ export function App() {
       nextRoundTimeout.current = null;
     }
   }, []);
+
+  const openMultiplayer = useCallback(() => {
+    clearNextRound();
+    setTimerActive(false);
+    setScreen("multiplayer");
+    setMultiplayerError("");
+  }, [clearNextRound]);
+
+  const ensureSocketConnected = useCallback(() => {
+    if (!socket.connected) {
+      socket.connect();
+    }
+  }, [socket]);
 
   const prepareDate = useCallback(() => {
     const nextDate = makeRandomDate();
@@ -155,6 +187,19 @@ export function App() {
     setResultText("");
     setResultState("idle");
   }, [clearNextRound]);
+
+  const leaveMultiplayerRoom = useCallback(() => {
+    if (roomState !== null) {
+      socket.emit("leaveRoom", { roomCode: roomState.code }, () => {});
+    }
+
+    setRoomState(null);
+    setPlayerId(null);
+    setSelectedMultiplayerDay(null);
+    setMultiplayerAnswerResult(null);
+    setMultiplayerError("");
+    showMenu();
+  }, [roomState, showMenu, socket]);
 
   const markAnswer = useCallback(
     (day: WeekdayName, isCorrect: boolean) => {
@@ -264,6 +309,104 @@ export function App() {
     };
   }, [currentDate, mode.hideDateAfter, screen, selectedDay]);
 
+  useEffect(() => {
+    socket.on("roomUpdated", (state) => {
+      setRoomState(state);
+    });
+    socket.on("answerResult", (result) => {
+      setMultiplayerAnswerResult(result);
+    });
+
+    return () => {
+      socket.off("roomUpdated");
+      socket.off("answerResult");
+      socket.disconnect();
+    };
+  }, [socket]);
+
+  useEffect(() => {
+    setSelectedMultiplayerDay(null);
+    setMultiplayerAnswerResult(null);
+  }, [roomState?.currentRound?.number]);
+
+  const createMultiplayerRoom = useCallback(() => {
+    ensureSocketConnected();
+    setMultiplayerError("");
+
+    socket.emit("createRoom", { playerName }, (ack) => {
+      if (!ack.ok) {
+        setMultiplayerError(ack.error);
+        return;
+      }
+
+      setPlayerId(ack.data.playerId);
+      setRoomCodeInput(ack.data.roomCode);
+      setRoomState(ack.data.state);
+    });
+  }, [ensureSocketConnected, playerName, socket]);
+
+  const joinMultiplayerRoom = useCallback(() => {
+    ensureSocketConnected();
+    setMultiplayerError("");
+
+    socket.emit(
+      "joinRoom",
+      { roomCode: roomCodeInput, playerName },
+      (ack) => {
+        if (!ack.ok) {
+          setMultiplayerError(ack.error);
+          return;
+        }
+
+        setPlayerId(ack.data.playerId);
+        setRoomCodeInput(ack.data.roomCode);
+        setRoomState(ack.data.state);
+      },
+    );
+  }, [ensureSocketConnected, playerName, roomCodeInput, socket]);
+
+  const startMultiplayerGame = useCallback(() => {
+    if (roomState === null) {
+      return;
+    }
+
+    setMultiplayerError("");
+    socket.emit("startGame", { roomCode: roomState.code }, (ack) => {
+      if (!ack.ok) {
+        setMultiplayerError(ack.error);
+        return;
+      }
+
+      setRoomState(ack.data);
+    });
+  }, [roomState, socket]);
+
+  const submitMultiplayerAnswer = useCallback(
+    (day: WeekdayName) => {
+      if (roomState === null || selectedMultiplayerDay !== null) {
+        return;
+      }
+
+      setSelectedMultiplayerDay(day);
+      setMultiplayerError("");
+
+      socket.emit(
+        "submitAnswer",
+        { roomCode: roomState.code, answer: day },
+        (ack) => {
+          if (!ack.ok) {
+            setMultiplayerError(ack.error);
+            setSelectedMultiplayerDay(null);
+            return;
+          }
+
+          setMultiplayerAnswerResult(ack.data);
+        },
+      );
+    },
+    [roomState, selectedMultiplayerDay, socket],
+  );
+
   const scoreText = useMemo(() => {
     if (isTimedMode(currentMode)) {
       return `Correct: ${correctAnswers} · Wrong: ${wrongAnswers}`;
@@ -310,7 +453,32 @@ export function App() {
             >
               <span aria-hidden="true">🔥</span>
             </button>
+            <button
+              className="mode-button"
+              type="button"
+              aria-label="Multiplayer"
+              onClick={openMultiplayer}
+            >
+              <span aria-hidden="true">👥</span>
+            </button>
           </div>
+        ) : screen === "multiplayer" ? (
+          <MultiplayerView
+            playerId={playerId}
+            playerName={playerName}
+            roomCodeInput={roomCodeInput}
+            roomState={roomState}
+            selectedDay={selectedMultiplayerDay}
+            answerResult={multiplayerAnswerResult}
+            error={multiplayerError}
+            onPlayerNameChange={setPlayerName}
+            onRoomCodeChange={setRoomCodeInput}
+            onCreateRoom={createMultiplayerRoom}
+            onJoinRoom={joinMultiplayerRoom}
+            onStartGame={startMultiplayerGame}
+            onSubmitAnswer={submitMultiplayerAnswer}
+            onLeaveRoom={leaveMultiplayerRoom}
+          />
         ) : (
           <>
             <div className="stats" id="stats">
@@ -411,5 +579,174 @@ export function App() {
         )}
       </section>
     </main>
+  );
+}
+
+type MultiplayerViewProps = {
+  playerId: string | null;
+  playerName: string;
+  roomCodeInput: string;
+  roomState: MultiplayerRoomState | null;
+  selectedDay: WeekdayName | null;
+  answerResult: SubmitAnswerResult | null;
+  error: string;
+  onPlayerNameChange: (name: string) => void;
+  onRoomCodeChange: (code: string) => void;
+  onCreateRoom: () => void;
+  onJoinRoom: () => void;
+  onStartGame: () => void;
+  onSubmitAnswer: (day: WeekdayName) => void;
+  onLeaveRoom: () => void;
+};
+
+function MultiplayerView({
+  playerId,
+  playerName,
+  roomCodeInput,
+  roomState,
+  selectedDay,
+  answerResult,
+  error,
+  onPlayerNameChange,
+  onRoomCodeChange,
+  onCreateRoom,
+  onJoinRoom,
+  onStartGame,
+  onSubmitAnswer,
+  onLeaveRoom,
+}: MultiplayerViewProps) {
+  const currentPlayer = roomState?.players.find((player) => player.id === playerId);
+  const revealedAnswer =
+    roomState?.currentRound?.revealedAnswer ?? answerResult?.correctAnswer ?? null;
+  const hasAnswered = currentPlayer?.answered ?? false;
+
+  if (roomState === null) {
+    return (
+      <div className="multiplayer-panel">
+        <div className="field-group">
+          <label htmlFor="playerName">Name</label>
+          <input
+            id="playerName"
+            maxLength={24}
+            value={playerName}
+            onChange={(event) => onPlayerNameChange(event.target.value)}
+          />
+        </div>
+        <div className="multiplayer-actions">
+          <button className="control-button text-button" type="button" onClick={onCreateRoom}>
+            Create room
+          </button>
+        </div>
+        <div className="join-row">
+          <input
+            aria-label="Room code"
+            maxLength={4}
+            placeholder="Code"
+            value={roomCodeInput}
+            onChange={(event) => onRoomCodeChange(event.target.value.toUpperCase())}
+          />
+          <button className="control-button text-button" type="button" onClick={onJoinRoom}>
+            Join
+          </button>
+        </div>
+        {error.length > 0 ? <p className="result error">{error}</p> : null}
+      </div>
+    );
+  }
+
+  if (roomState.status === "lobby") {
+    return (
+      <div className="multiplayer-panel">
+        <div className="room-code">{roomState.code}</div>
+        <PlayerList players={roomState.players} />
+        {error.length > 0 ? <p className="result error">{error}</p> : null}
+        <div className="end-controls">
+          <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
+            <span aria-hidden="true">🏠</span>
+          </button>
+          <button className="control-button text-button" type="button" onClick={onStartGame}>
+            Start
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="multiplayer-top">
+        <div className="room-pill">{roomState.code}</div>
+        <div className="score">
+          Round {roomState.currentRound?.number ?? 0}
+        </div>
+      </div>
+
+      <PlayerList players={roomState.players} />
+
+      <div className="date-display" aria-live="polite">
+        {roomState.currentRound?.date.label}
+      </div>
+
+      <div className="days" aria-label="Choisir un jour de la semaine">
+        {days.map((day) => {
+          const isCorrectAnswer = revealedAnswer === day;
+          const isIncorrectSelection =
+            selectedDay === day && revealedAnswer !== null && selectedDay !== revealedAnswer;
+          const className = [
+            "day-button",
+            isCorrectAnswer ? "correct" : "",
+            isIncorrectSelection ? "incorrect" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          return (
+            <button
+              key={day}
+              type="button"
+              className={className}
+              disabled={hasAnswered}
+              onClick={() => onSubmitAnswer(day)}
+            >
+              {day}
+            </button>
+          );
+        })}
+      </div>
+
+      <p className={`result ${answerResult?.correct ? "success" : answerResult ? "error" : ""}`}>
+        {answerResult
+          ? answerResult.correct
+            ? "Correct"
+            : "Wrong"
+          : hasAnswered
+            ? "Waiting for other players"
+            : ""}
+      </p>
+
+      <div className="end-controls">
+        <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
+          <span aria-hidden="true">🏠</span>
+        </button>
+      </div>
+    </>
+  );
+}
+
+function PlayerList({ players }: { players: MultiplayerRoomState["players"] }) {
+  return (
+    <div className="player-list">
+      {players.map((player) => (
+        <div className="player-row" key={player.id}>
+          <span className="player-name">{player.name}</span>
+          <span className="player-score">
+            {player.correctAnswers}/{player.wrongAnswers}
+          </span>
+          <span className={`player-status${player.connected ? "" : " disconnected"}`}>
+            {player.connected ? (player.answered ? "Ready" : "Playing") : "Offline"}
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

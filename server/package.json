@@ -3,9 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node src/index.js"
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@date-trainer/shared": "file:../shared"
+    "@date-trainer/shared": "file:../shared",
+    "express": "^5.2.1",
+    "socket.io": "^4.8.3",
+    "tsx": "^4.22.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.9.1"
   }
 }
