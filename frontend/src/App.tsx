@@ -21,12 +21,15 @@ import {
 import { ModeMenu } from "./components/ModeMenu";
 import { MultiplayerView } from "./components/MultiplayerView";
 import { SoloGame } from "./components/SoloGame";
+import { AuthDialog, type AuthUser } from "./components/AuthDialog";
+import { DailyChallenge } from "./components/DailyChallenge";
+import { AdminPanel } from "./components/AdminPanel";
 import { createAudioController } from "./audio";
 
 const nextRoundDelay = 450;
 
 type ResultState = "idle" | "success" | "error" | "done";
-type Screen = "menu" | "game" | "multiplayer";
+type Screen = "menu" | "game" | "multiplayer" | "daily" | "admin";
 type GameKind = "solo" | "challenge";
 type ThemePreference = "light" | "dark";
 function isTimedMode(mode: ModeName) {
@@ -47,6 +50,11 @@ function readStoredThemePreference(): ThemePreference {
   }
 
   return "light";
+}
+
+function readGuestGuesses() {
+  const value = Number(window.localStorage.getItem("guestUnlimitedGuesses") ?? 0);
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 }
 
 export function App() {
@@ -95,6 +103,11 @@ export function App() {
     readStoredThemePreference(),
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [guestGuesses, setGuestGuesses] = useState(readGuestGuesses);
 
   const nextRoundTimeout = useRef<number | null>(null);
   const timedRandom = useRef<(() => number) | null>(null);
@@ -118,6 +131,11 @@ export function App() {
   }, []);
 
   const openMultiplayer = useCallback(() => {
+    if (user === null) {
+      setAuthRequired(false);
+      setAuthOpen(true);
+      return;
+    }
     if (systemSoundEnabled) {
       audio.playSystem();
     }
@@ -125,7 +143,25 @@ export function App() {
     setTimerActive(false);
     setScreen("multiplayer");
     setMultiplayerError("");
-  }, [audio, clearNextRound, systemSoundEnabled]);
+  }, [audio, clearNextRound, systemSoundEnabled, user]);
+
+  const openDaily = useCallback(() => {
+    if (user === null) {
+      setAuthRequired(false);
+      setAuthOpen(true);
+      return;
+    }
+    clearNextRound();
+    setTimerActive(false);
+    setScreen("daily");
+  }, [clearNextRound, user]);
+
+  const openAdmin = useCallback(() => {
+    if (user?.role !== "admin") return;
+    clearNextRound();
+    setTimerActive(false);
+    setScreen("admin");
+  }, [clearNextRound, user]);
 
   const ensureSocketConnected = useCallback(() => {
     if (!socket.connected) {
@@ -279,6 +315,11 @@ export function App() {
   }, [audio, clearNextRound, mode.duration, systemSoundEnabled]);
 
   const startUnlimitedRound = useCallback(() => {
+    if (user === null && guestGuesses >= 5) {
+      setAuthRequired(true);
+      setAuthOpen(true);
+      return;
+    }
     setScreen("game");
     setGameKind("solo");
     setChallengeSeed(null);
@@ -290,10 +331,20 @@ export function App() {
     const nextRoundStart = startTimer();
     setRoundStartElapsedTime(nextRoundStart);
     prepareDate();
-  }, [clearNextRound, prepareDate, startTimer]);
+  }, [clearNextRound, guestGuesses, prepareDate, startTimer, user]);
 
   const startMode = useCallback(
     (modeName: ModeName) => {
+      if (modeName !== "unlimited" && user === null) {
+        setAuthRequired(false);
+        setAuthOpen(true);
+        return;
+      }
+      if (modeName === "unlimited" && user === null && guestGuesses >= 5) {
+        setAuthRequired(true);
+        setAuthOpen(true);
+        return;
+      }
       if (systemSoundEnabled) {
         audio.playSystem();
       }
@@ -337,7 +388,7 @@ export function App() {
       setResultState("idle");
       setRoundStartElapsedTime(0);
     },
-    [audio, clearNextRound, systemSoundEnabled],
+    [audio, clearNextRound, guestGuesses, systemSoundEnabled, user],
   );
 
   const showMenu = useCallback(() => {
@@ -403,6 +454,18 @@ export function App() {
       setDateHidden(false);
       markAnswer(day, isCorrect);
 
+      if (user === null && currentMode === "unlimited" && gameKind === "solo") {
+        const nextGuestGuesses = guestGuesses + 1;
+        window.localStorage.setItem("guestUnlimitedGuesses", String(nextGuestGuesses));
+        setGuestGuesses(nextGuestGuesses);
+        if (nextGuestGuesses >= 5) {
+          window.setTimeout(() => {
+            setAuthRequired(true);
+            setAuthOpen(true);
+          }, nextRoundDelay);
+        }
+      }
+
       if (isTimedMode(currentMode)) {
         nextRoundTimeout.current = window.setTimeout(() => {
           const duration = modes[currentMode].duration;
@@ -435,6 +498,8 @@ export function App() {
       currentDate,
       currentMode,
       elapsedBase,
+      gameKind,
+      guestGuesses,
       finishTimedMode,
       markAnswer,
       prepareTimedDate,
@@ -443,6 +508,7 @@ export function App() {
       stopTimer,
       timedFinished,
       timerStartedAt,
+      user,
     ],
   );
 
@@ -512,6 +578,17 @@ export function App() {
   }, [audio, systemSoundEnabled]);
 
   useEffect(() => {
+    fetch("/api/auth/session")
+      .then(async (response) => response.ok ? (await response.json()).user as AuthUser : null)
+      .then((authenticatedUser) => {
+        setUser(authenticatedUser);
+        if (authenticatedUser) setPlayerName(authenticatedUser.username);
+      })
+      .catch(() => setUser(null))
+      .finally(() => setSessionLoaded(true));
+  }, []);
+
+  useEffect(() => {
     audio.setMusicEnabled(musicEnabled);
 
     return () => {
@@ -574,9 +651,14 @@ export function App() {
   }, [currentDate, mode.hideDateAfter, screen, selectedDay]);
 
   useEffect(() => {
+    if (!sessionLoaded) return;
     const searchParams = new URLSearchParams(window.location.search);
     const seed = searchParams.get("challenge");
     if (seed !== null) {
+      if (user === null) {
+        setAuthOpen(true);
+        return;
+      }
       startChallenge(seed);
       return;
     }
@@ -586,8 +668,19 @@ export function App() {
       return;
     }
 
+    if (user === null) {
+      setAuthOpen(true);
+      return;
+    }
+
     startTwoMinutesChallenge(twoMinutesSeed);
-  }, [startChallenge, startTwoMinutesChallenge]);
+  }, [sessionLoaded, startChallenge, startTwoMinutesChallenge, user]);
+
+  const logout = useCallback(async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    showMenu();
+  }, [showMenu]);
 
   useEffect(() => {
     socket.on("roomUpdated", (state) => {
@@ -872,7 +965,11 @@ export function App() {
           ) : null}
         </div>
         {screen === "menu" ? (
-          <ModeMenu onStartMode={startMode} onOpenMultiplayer={openMultiplayer} />
+          <ModeMenu authenticated={user !== null} admin={user?.role === "admin"} guestGuessesRemaining={Math.max(0, 5 - guestGuesses)} onStartMode={startMode} onOpenMultiplayer={openMultiplayer} onOpenDaily={openDaily} onOpenAuth={() => { setAuthRequired(false); setAuthOpen(true); }} onLogout={logout} onOpenAdmin={openAdmin} />
+        ) : screen === "admin" ? (
+          <AdminPanel onHome={showMenu} />
+        ) : screen === "daily" ? (
+          <DailyChallenge onHome={showMenu} />
         ) : screen === "multiplayer" ? (
           <MultiplayerView
             playerId={playerId}
@@ -932,6 +1029,7 @@ export function App() {
             onShareTwoMinutes={shareTwoMinutes}
           />
         )}
+        {authOpen ? <AuthDialog required={authRequired} onClose={() => setAuthOpen(false)} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setPlayerName(authenticatedUser.username); setAuthOpen(false); setAuthRequired(false); }} /> : null}
       </section>
     </main>
   );

@@ -51,7 +51,7 @@ export function MultiplayerView({
   const hasAnswered = currentPlayer?.answered ?? false;
   const isHost = roomState?.hostPlayerId === playerId;
   const canStart =
-    roomState?.status === "lobby" &&
+    (roomState?.status === "lobby" || roomState?.status === "finished") &&
     isHost &&
     roomState.players
       .filter((player) => player.connected)
@@ -145,13 +145,22 @@ export function MultiplayerView({
         <div className="room-pill">{roomState.code}</div>
         <p className="result success">Game ended</p>
         <RankingList rankings={roomState.rankings ?? []} />
+        <label className="ready-toggle">
+          <input
+            type="checkbox"
+            checked={currentPlayer?.ready ?? false}
+            onChange={(event) => onSetReady(event.target.checked)}
+          />
+          Ready to restart
+        </label>
+        <PlayerList players={roomState.players} />
         {error.length > 0 ? <p className="result error">{error}</p> : null}
         <div className="end-controls">
           <button className="control-button icon-button" type="button" aria-label="Home" onClick={onLeaveRoom}>
             <span aria-hidden="true">🏠</span>
           </button>
           {isHost ? (
-            <button className="control-button text-button" type="button" onClick={onStartGame}>
+            <button className="control-button text-button" type="button" disabled={!canStart} onClick={onStartGame}>
               Restart
             </button>
           ) : null}

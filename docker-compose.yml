@@ -1,19 +1,168 @@
+name: date-trainer
+
+x-app-environment: &app-environment
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER:-date_trainer}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-date_trainer}
+  REDIS_URL: redis://redis:6379
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-development-internal-key}
+
 services:
-  app:
-    build: .
+  gateway:
+    image: ${DATE_TRAINER_GATEWAY_IMAGE:-docker.io/thibaldocker/date-gateway:latest}
     ports:
-      - "3001:3001"
+      - "127.0.0.1:${APP_PORT:-3001}:8080"
+    depends_on:
+      auth:
+        condition: service_healthy
+      challenge:
+        condition: service_healthy
+      multiplayer:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  auth-migrate:
+    image: ${DATE_TRAINER_AUTH_IMAGE:-docker.io/thibaldocker/date-auth:latest}
+    command: ["npm", "--workspace", "auth", "run", "migrate"]
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  auth:
+    image: ${DATE_TRAINER_AUTH_IMAGE:-docker.io/thibaldocker/date-auth:latest}
     environment:
-      NODE_ENV: production
-      PORT: 3001
+      <<: *app-environment
+      PORT: 3002
+    depends_on:
+      auth-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3001/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-        ]
-      interval: 30s
-      timeout: 5s
-      retries: 3
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  challenge-migrate:
+    image: ${DATE_TRAINER_CHALLENGE_IMAGE:-docker.io/thibaldocker/date-challenge:latest}
+    command: ["npm", "--workspace", "challenge", "run", "migrate"]
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  challenge:
+    image: ${DATE_TRAINER_CHALLENGE_IMAGE:-docker.io/thibaldocker/date-challenge:latest}
+    environment:
+      <<: *app-environment
+      PORT: 3003
+      AUTH_INTERNAL_URL: http://auth:3002
+    depends_on:
+      challenge-migrate:
+        condition: service_completed_successfully
+      auth:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  daily-worker:
+    image: ${DATE_TRAINER_CHALLENGE_IMAGE:-docker.io/thibaldocker/date-challenge:latest}
+    command: ["npm", "--workspace", "challenge", "run", "worker"]
+    environment: *app-environment
+    depends_on:
+      challenge-migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  admin-migrate:
+    image: ${DATE_TRAINER_ADMIN_IMAGE:-docker.io/thibaldocker/date-admin:latest}
+    command: ["npm", "--workspace", "admin", "run", "migrate"]
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  admin:
+    image: ${DATE_TRAINER_ADMIN_IMAGE:-docker.io/thibaldocker/date-admin:latest}
+    environment:
+      <<: *app-environment
+      PORT: 3004
+      AUTH_INTERNAL_URL: http://auth:3002
+      CHALLENGE_INTERNAL_URL: http://challenge:3003
+    depends_on:
+      admin-migrate:
+        condition: service_completed_successfully
+      auth:
+        condition: service_healthy
+      challenge:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  multiplayer:
+    image: ${DATE_TRAINER_MULTIPLAYER_IMAGE:-docker.io/thibaldocker/date-multiplayer:latest}
+    environment:
+      <<: *app-environment
+      PORT: 3001
+      AUTH_INTERNAL_URL: http://auth:3002
+    depends_on:
+      auth:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-date_trainer}
+      POSTGRES_USER: ${POSTGRES_USER:-date_trainer}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

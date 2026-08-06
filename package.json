@@ -5,14 +5,17 @@
   "workspaces": [
     "frontend",
     "shared",
-    "server"
+    "server",
+    "auth",
+    "challenge",
+    "admin"
   ],
   "scripts": {
     "dev": "npm --workspace frontend run dev",
     "dev:frontend": "npm --workspace frontend run dev",
     "dev:server": "npm --workspace server run dev",
     "start": "npm --workspace server run start",
-    "build": "npm --workspace frontend run build && npm --workspace server run typecheck",
+    "build": "npm --workspace frontend run build && npm --workspace auth run typecheck && npm --workspace challenge run typecheck && npm --workspace admin run typecheck && npm --workspace server run typecheck",
     "test": "npm --workspaces --if-present run test"
   }
 }

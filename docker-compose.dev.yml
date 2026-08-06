@@ -1,0 +1,46 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gateway
+    image: date-trainer-gateway:dev
+  auth-migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.auth
+    image: date-trainer-auth:dev
+  auth:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.auth
+    image: date-trainer-auth:dev
+  challenge-migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.challenge
+    image: date-trainer-challenge:dev
+  challenge:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.challenge
+    image: date-trainer-challenge:dev
+  daily-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.challenge
+    image: date-trainer-challenge:dev
+  admin-migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.admin
+    image: date-trainer-admin:dev
+  admin:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.admin
+    image: date-trainer-admin:dev
+  multiplayer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.multiplayer
+    image: date-trainer-multiplayer:dev

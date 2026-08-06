@@ -1,0 +1,99 @@
+# Low-memory production override for a single small VPS (about 1 GB RAM).
+# Use with docker-compose.yml; it preserves every application feature while
+# running daily maintenance inside the challenge service.
+services:
+  gateway:
+    mem_limit: 32m
+    pids_limit: 32
+
+  auth-migrate:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 2
+    mem_limit: 96m
+    pids_limit: 64
+
+  auth:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 3
+    mem_limit: 128m
+    pids_limit: 64
+
+  challenge-migrate:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 2
+    mem_limit: 96m
+    pids_limit: 64
+
+  challenge:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 3
+      RUN_DAILY_MAINTENANCE: "true"
+    mem_limit: 96m
+    pids_limit: 64
+
+  # The challenge API performs this work in tiny mode, saving one Node process.
+  # Start the separate worker only when explicitly requested with
+  # --profile separate-daily-worker.
+  daily-worker:
+    profiles: ["separate-daily-worker"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 2
+    mem_limit: 96m
+    pids_limit: 64
+
+  admin-migrate:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 2
+    mem_limit: 96m
+    pids_limit: 64
+
+  admin:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=64
+      PG_POOL_MAX: 3
+    mem_limit: 96m
+    pids_limit: 64
+
+  multiplayer:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=96
+    mem_limit: 128m
+    pids_limit: 64
+
+  postgres:
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=192MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=30
+      - -c
+      - wal_buffers=4MB
+    mem_limit: 192m
+    pids_limit: 64
+
+  redis:
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 32mb
+      - --maxmemory-policy
+      - allkeys-lru
+    mem_limit: 64m
+    pids_limit: 32

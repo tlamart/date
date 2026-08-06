@@ -574,3 +574,53 @@ input:focus-visible {
     grid-column: 1 / -1;
   }
 }
+
+.modal-backdrop {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.auth-dialog {
+  width: min(420px, 100%);
+  padding: 24px;
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.25);
+}
+
+.auth-dialog form,
+.auth-dialog label {
+  display: grid;
+  gap: 8px;
+}
+
+.auth-dialog form { gap: 14px; }
+.auth-dialog input,
+.admin-panel input { min-height: 44px; padding: 8px 10px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.auth-dialog input::placeholder,
+.admin-panel input::placeholder { color: var(--muted); }
+.auth-dialog input:focus-visible,
+.admin-panel input:focus-visible { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.link-button, .account-button { margin-top: 12px; border: 0; background: transparent; color: var(--accent); cursor: pointer; font-weight: 700; }
+.account-button { grid-column: 1 / -1; justify-self: center; }
+.daily-panel { width: min(720px, 100%); margin: auto; text-align: center; }
+.daily-results { display: grid; gap: 8px; }
+.guest-card { width: min(560px, 100%); margin: auto; padding: clamp(24px, 6vw, 48px); border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.1); }
+.guest-actions, .admin-inline { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.text-button.secondary { color: var(--text); background: transparent; border: 1px solid var(--line); }
+.admin-panel { width: min(760px, 100%); margin: auto; text-align: left; }
+.admin-section { margin: 18px 0; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.admin-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.admin-users { display: grid; gap: 8px; margin-top: 14px; }
+.admin-password-form { display: grid; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid var(--accent); border-radius: 8px; }
+.admin-user { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px; border-bottom: 1px solid var(--line); }
+.admin-user small { display: block; color: var(--muted); }
+.link-button.danger { color: var(--wrong); }
+@media (max-width: 620px) { .admin-form { grid-template-columns: 1fr; } .admin-user { align-items: flex-start; flex-direction: column; } }

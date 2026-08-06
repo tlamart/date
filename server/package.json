@@ -9,7 +9,9 @@
   },
   "dependencies": {
     "@date-trainer/shared": "file:../shared",
+    "@socket.io/redis-adapter": "^8.3.0",
     "express": "^5.2.1",
+    "redis": "^5.8.3",
     "socket.io": "^4.8.3",
     "tsx": "^4.22.3"
   },

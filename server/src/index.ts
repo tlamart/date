@@ -1,8 +1,8 @@
 import express from "express";
 import { createServer } from "node:http";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
 import { Server } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
+import { createClient } from "redis";
 import {
   clampRoundCount,
   createRoomCode,
@@ -25,6 +25,9 @@ const maxPlayers = 8;
 const defaultRoundCount = 10;
 const revealDelay = 1200;
 const inactiveRoomTtl = 5 * 60 * 1000;
+const redisUrl = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
+const authUrl = process.env.AUTH_INTERNAL_URL ?? "http://127.0.0.1:3002";
+const internalKey = process.env.INTERNAL_API_KEY ?? "development-internal-key";
 
 type InternalRound = {
   number: number;
@@ -50,6 +53,8 @@ type InternalRoom = {
 type InterServerEvents = Record<string, never>;
 type SocketData = {
   roomCode?: string;
+  playerId?: string;
+  username: string;
 };
 
 const app = express();
@@ -66,6 +71,14 @@ const io = new Server<
 });
 
 const rooms = new Map<string, InternalRoom>();
+
+function readCookie(header: string | undefined, name: string) {
+  for (const part of (header ?? "").split(";")) {
+    const [key, value] = part.trim().split("=");
+    if (key === name && value) return decodeURIComponent(value);
+  }
+  return undefined;
+}
 
 function sanitizePlayerName(name: string) {
   const trimmedName = name.trim();
@@ -98,7 +111,24 @@ function serializeRoom(room: InternalRoom): MultiplayerRoomState {
 }
 
 function emitRoom(room: InternalRoom) {
+  void persistRoom(room);
   io.to(room.code).emit("roomUpdated", serializeRoom(room));
+}
+
+async function persistRoom(room: InternalRoom) {
+  await publisher.set(
+    `multiplayer:room:${room.code}`,
+    JSON.stringify({
+      code: room.code,
+      status: room.status,
+      hostPlayerId: room.hostPlayerId,
+      maxPlayers: room.maxPlayers,
+      roundCount: room.roundCount,
+      players: [...room.players.values()],
+      currentRound: room.currentRound,
+    }),
+    { EX: 60 * 60 },
+  );
 }
 
 function clearCleanup(room: InternalRoom) {
@@ -119,6 +149,7 @@ function scheduleCleanup(room: InternalRoom) {
         clearTimeout(room.revealTimeout);
       }
       rooms.delete(room.code);
+      void publisher.del(`multiplayer:room:${room.code}`);
     }
   }, inactiveRoomTtl);
 }
@@ -233,8 +264,8 @@ function canStartGame(room: InternalRoom) {
   return connected.length > 0 && connected.every((player) => player.ready);
 }
 
-function leaveCurrentRoom(socketId: string, roomCode: string | undefined) {
-  if (roomCode === undefined) {
+function leaveCurrentRoom(playerId: string | undefined, roomCode: string | undefined) {
+  if (roomCode === undefined || playerId === undefined) {
     return;
   }
 
@@ -243,12 +274,13 @@ function leaveCurrentRoom(socketId: string, roomCode: string | undefined) {
     return;
   }
 
-  const player = room.players.get(socketId);
+  const player = room.players.get(playerId);
   if (player !== undefined) {
     player.connected = false;
   }
 
   if (connectedPlayers(room).length === 0) {
+    void persistRoom(room);
     scheduleCleanup(room);
     return;
   }
@@ -261,12 +293,40 @@ function isValidAnswer(answer: string): answer is WeekdayName {
   return days.includes(answer as WeekdayName);
 }
 
+io.use(async (socket, next) => {
+  try {
+    const response = await fetch(`${authUrl}/internal/sessions/validate`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-internal-api-key": internalKey,
+      },
+      body: JSON.stringify({
+        sessionId: readCookie(socket.handshake.headers.cookie, "date_trainer_session"),
+      }),
+    });
+    if (!response.ok) {
+      next(new Error("Authentication required."));
+      return;
+    }
+    const body = (await response.json()) as {
+      user: { id: string; username: string };
+    };
+    socket.data.playerId = body.user.id;
+    socket.data.username = body.user.username;
+    next();
+  } catch {
+    next(new Error("Authentication service unavailable."));
+  }
+});
+
 io.on("connection", (socket) => {
   socket.on("createRoom", (payload, callback) => {
+    const stablePlayerId = socket.data.playerId!;
     const code = makeUniqueRoomCode();
     const player: MultiplayerPlayer = {
-      id: socket.id,
-      name: sanitizePlayerName(payload.playerName),
+      id: stablePlayerId,
+      name: sanitizePlayerName(socket.data.username),
       correctAnswers: 0,
       wrongAnswers: 0,
       correctAnswerTimesMs: [],
@@ -277,10 +337,10 @@ io.on("connection", (socket) => {
     const room: InternalRoom = {
       code,
       status: "lobby",
-      hostPlayerId: socket.id,
+      hostPlayerId: stablePlayerId,
       maxPlayers,
       roundCount: defaultRoundCount,
-      players: new Map([[socket.id, player]]),
+      players: new Map([[stablePlayerId, player]]),
       currentRound: null,
       revealTimeout: null,
       cleanupTimeout: null,
@@ -291,7 +351,7 @@ io.on("connection", (socket) => {
     socket.join(code);
 
     const state = serializeRoom(room);
-    callback(ackOk({ roomCode: code, playerId: socket.id, state }));
+    callback(ackOk({ roomCode: code, playerId: stablePlayerId, state }));
     emitRoom(room);
   });
 
@@ -304,6 +364,11 @@ io.on("connection", (socket) => {
       return;
     }
 
+    if (room.status !== "lobby") {
+      callback(ackError("Game has already started."));
+      return;
+    }
+
     clearCleanup(room);
 
     if (room.players.size >= room.maxPlayers) {
@@ -311,11 +376,12 @@ io.on("connection", (socket) => {
       return;
     }
 
-    leaveCurrentRoom(socket.id, socket.data.roomCode);
+    const stablePlayerId = socket.data.playerId!;
+    leaveCurrentRoom(stablePlayerId, socket.data.roomCode);
 
     const player: MultiplayerPlayer = {
-      id: socket.id,
-      name: sanitizePlayerName(payload.playerName),
+      id: stablePlayerId,
+      name: sanitizePlayerName(socket.data.username),
       correctAnswers: 0,
       wrongAnswers: 0,
       correctAnswerTimesMs: [],
@@ -324,12 +390,12 @@ io.on("connection", (socket) => {
       ready: false,
     };
 
-    room.players.set(socket.id, player);
+    room.players.set(stablePlayerId, player);
     socket.data.roomCode = code;
     socket.join(code);
 
     const state = serializeRoom(room);
-    callback(ackOk({ roomCode: code, playerId: socket.id, state }));
+    callback(ackOk({ roomCode: code, playerId: stablePlayerId, state }));
     emitRoom(room);
   });
 
@@ -342,26 +408,26 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const player = room.players.get(payload.playerId);
+    const stablePlayerId = socket.data.playerId!;
+    if (payload.playerId !== stablePlayerId) {
+      callback(ackError("Player identity does not match the session."));
+      return;
+    }
+    const player = room.players.get(stablePlayerId);
     if (player === undefined) {
       callback(ackError("Player not found."));
       return;
     }
 
     clearCleanup(room);
-    leaveCurrentRoom(socket.id, socket.data.roomCode);
-    room.players.delete(payload.playerId);
-    player.id = socket.id;
+    leaveCurrentRoom(stablePlayerId, socket.data.roomCode);
     player.connected = true;
-    room.players.set(socket.id, player);
-    if (room.hostPlayerId === payload.playerId) {
-      room.hostPlayerId = socket.id;
-    }
+    room.players.set(stablePlayerId, player);
     socket.data.roomCode = code;
     socket.join(code);
 
     const state = serializeRoom(room);
-    callback(ackOk({ roomCode: code, playerId: socket.id, state }));
+    callback(ackOk({ roomCode: code, playerId: stablePlayerId, state }));
     maybeRevealRound(room);
     emitRoom(room);
   });
@@ -374,7 +440,7 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (!isHost(room, socket.id)) {
+    if (!isHost(room, socket.data.playerId!)) {
       callback(ackError("Only the room creator can set rounds."));
       return;
     }
@@ -401,12 +467,12 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (room.status !== "lobby") {
-      callback(ackError("Ready can only be changed in the lobby."));
+    if (room.status !== "lobby" && room.status !== "finished") {
+      callback(ackError("Ready can only be changed before or after a game."));
       return;
     }
 
-    const player = room.players.get(socket.id);
+    const player = room.players.get(socket.data.playerId!);
     if (player === undefined) {
       callback(ackError("Join the room before getting ready."));
       return;
@@ -426,7 +492,7 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (!isHost(room, socket.id)) {
+    if (!isHost(room, socket.data.playerId!)) {
       callback(ackError("Only the room creator can start."));
       return;
     }
@@ -436,7 +502,7 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (room.status === "lobby" && !canStartGame(room)) {
+    if (!canStartGame(room)) {
       callback(ackError("Every connected player must be ready."));
       return;
     }
@@ -467,7 +533,7 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const player = room.players.get(socket.id);
+    const player = room.players.get(socket.data.playerId!);
     if (player === undefined) {
       callback(ackError("Join the room before answering."));
       return;
@@ -501,7 +567,7 @@ io.on("connection", (socket) => {
     callback(ackOk(result));
     socket.emit("answerResult", result);
     if (correct) {
-      revealAndQueueNextRound(room, socket.id);
+      revealAndQueueNextRound(room, socket.data.playerId!);
     } else {
       maybeRevealRound(room);
     }
@@ -510,22 +576,50 @@ io.on("connection", (socket) => {
 
   socket.on("leaveRoom", (payload, callback) => {
     socket.leave(payload.roomCode);
-    leaveCurrentRoom(socket.id, payload.roomCode);
+    leaveCurrentRoom(socket.data.playerId, payload.roomCode);
     socket.data.roomCode = undefined;
     callback(ackOk({}));
   });
 
   socket.on("disconnect", () => {
-    leaveCurrentRoom(socket.id, socket.data.roomCode);
+    leaveCurrentRoom(socket.data.playerId, socket.data.roomCode);
   });
 });
 
-const dirname = path.dirname(fileURLToPath(import.meta.url));
-const frontendDist = path.resolve(dirname, "../../frontend/dist");
+const publisher = createClient({ url: redisUrl });
+const subscriber = publisher.duplicate();
+publisher.on("error", (error) => console.error("Redis error", error));
+subscriber.on("error", (error) => console.error("Redis error", error));
+await Promise.all([publisher.connect(), subscriber.connect()]);
+io.adapter(createAdapter(publisher, subscriber));
 
-app.use(express.static(frontendDist));
-app.get(/.*/, (_request, response) => {
-  response.sendFile(path.join(frontendDist, "index.html"));
+for await (const keys of publisher.scanIterator({ MATCH: "multiplayer:room:*" })) {
+  for (const key of keys) {
+    const raw = await publisher.get(key);
+    if (!raw) continue;
+    const stored = JSON.parse(raw) as Omit<InternalRoom, "players" | "revealTimeout" | "cleanupTimeout"> & {
+      players: MultiplayerPlayer[];
+    };
+    stored.players.forEach((player) => { player.connected = false; });
+    const room: InternalRoom = {
+      ...stored,
+      players: new Map(stored.players.map((player) => [player.id, player])),
+      revealTimeout: null,
+      cleanupTimeout: null,
+    };
+    rooms.set(room.code, room);
+    scheduleCleanup(room);
+  }
+}
+
+app.get("/health/live", (_request, response) => response.json({ ok: true }));
+app.get("/health/ready", async (_request, response) => {
+  try {
+    await publisher.ping();
+    response.json({ ok: true });
+  } catch {
+    response.status(503).json({ ok: false });
+  }
 });
 
 server.listen(port, () => {
