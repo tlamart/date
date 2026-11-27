@@ -3,44 +3,44 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.gateway
-    image: date-trainer-gateway:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}gateway:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   auth-migrate:
     build:
       context: .
       dockerfile: docker/Dockerfile.auth
-    image: date-trainer-auth:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}auth:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   auth:
     build:
       context: .
       dockerfile: docker/Dockerfile.auth
-    image: date-trainer-auth:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}auth:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   challenge-migrate:
     build:
       context: .
       dockerfile: docker/Dockerfile.challenge
-    image: date-trainer-challenge:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}challenge:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   challenge:
     build:
       context: .
       dockerfile: docker/Dockerfile.challenge
-    image: date-trainer-challenge:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}challenge:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   daily-worker:
     build:
       context: .
       dockerfile: docker/Dockerfile.challenge
-    image: date-trainer-challenge:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}challenge:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   admin-migrate:
     build:
       context: .
       dockerfile: docker/Dockerfile.admin
-    image: date-trainer-admin:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}admin:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   admin:
     build:
       context: .
       dockerfile: docker/Dockerfile.admin
-    image: date-trainer-admin:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}admin:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"
   multiplayer:
     build:
       context: .
       dockerfile: docker/Dockerfile.multiplayer
-    image: date-trainer-multiplayer:dev
+    image: "${DATE_IMAGE_PREFIX:-date-trainer-}multiplayer:${DATE_IMAGE_TAG:?Run ./docker/compose-dev.sh to set the build date}"

@@ -19,13 +19,24 @@ docker compose run --rm auth npm --workspace auth run set-admin -- --email admin
 
 Sign out and back in to receive the updated administrator role.
 
-To build all application images from the current checkout, add the development
-override:
+Build and start the application images from the current checkout:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml build
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+./docker/compose-dev.sh build gateway auth challenge admin multiplayer
+./docker/compose-dev.sh up -d
 ```
+
+The script uses the local date in `YYYYMMDD` format. Set `DATE_IMAGE_TAG` to
+reuse a tag from an earlier build. Services that share an image also share its
+tag.
+
+After logging in to Docker Hub, build and push all five images with today's tag:
+
+```bash
+DATE_IMAGE_PREFIX=docker.io/thibaldocker/date-   ./docker/compose-dev.sh build --push gateway auth challenge admin multiplayer
+```
+
+Publishing again on the same day updates the same tags.
 
 The `auth-migrate` and `challenge-migrate` one-shot services run before their
 applications. The `daily-worker` finalizes old attempts and creates the current
