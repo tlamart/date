@@ -914,58 +914,80 @@ export function App() {
   const showReset = !showReplay;
   const disableDayButtons = selectedDay !== null || timedFinished;
 
+  function openSignIn() {
+    setAuthRequired(false);
+    setAuthOpen(true);
+  }
+
   return (
     <main className="app">
       <section className="quiz">
-        <div className="settings-shell">
-          <button
-            className="settings-button"
-            type="button"
-            aria-label="Settings"
-            aria-expanded={settingsOpen}
-            onClick={toggleSettings}
-          >
-            <span aria-hidden="true">⚙</span>
-          </button>
-          {settingsOpen ? (
-            <div className="settings-menu" role="menu" aria-label="Settings">
-              <button
-                className="settings-item"
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={systemSoundEnabled}
-                onClick={toggleSystemSound}
-              >
-                <span aria-hidden="true">{systemSoundEnabled ? "🔊" : "🔇"}</span>
-                <span>System sounds</span>
-              </button>
-              <button
-                className="settings-item"
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={musicEnabled}
-                onClick={toggleMusic}
-              >
-                <span aria-hidden="true">{musicEnabled ? "🎵" : "🎶"}</span>
-                <span>Music</span>
-              </button>
-              <button
-                className="settings-item"
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={themePreference === "dark"}
-                onClick={toggleThemePreference}
-              >
-                <span aria-hidden="true">
-                  {themePreference === "dark" ? "☾" : "☀"}
-                </span>
-                <span>{themePreference === "dark" ? "Dark theme" : "Light theme"}</span>
+        <header className="app-header">
+          <span className="app-brand"><span className="brand-mark" aria-hidden="true">D</span> Date Trainer</span>
+          {screen === "menu" ? (
+            <div className="header-actions">
+              {user?.role === "admin" ? (
+                <button className="header-button" type="button" onClick={openAdmin}>Admin</button>
+              ) : null}
+              <button className="header-button" type="button" onClick={user ? logout : openSignIn}>
+                {user ? "Sign out" : "Sign in"}
               </button>
             </div>
           ) : null}
-        </div>
+          <div className="settings-shell">
+            <button
+              className="settings-button"
+              type="button"
+              aria-label="Settings"
+              aria-expanded={settingsOpen}
+              onClick={toggleSettings}
+            >
+              <span aria-hidden="true">⚙</span>
+            </button>
+            {settingsOpen ? (
+              <div className="settings-menu" role="group" aria-label="Settings">
+                <button
+                  className="settings-item"
+                  type="button"
+                  aria-pressed={systemSoundEnabled}
+                  onClick={toggleSystemSound}
+                >
+                  <span aria-hidden="true">{systemSoundEnabled ? "🔊" : "🔇"}</span>
+                  <span>System sounds</span>
+                </button>
+                <button
+                  className="settings-item"
+                  type="button"
+                  aria-pressed={musicEnabled}
+                  onClick={toggleMusic}
+                >
+                  <span aria-hidden="true">{musicEnabled ? "🎵" : "🎶"}</span>
+                  <span>Music</span>
+                </button>
+                <button
+                  className="settings-item"
+                  type="button"
+                  aria-pressed={themePreference === "dark"}
+                  onClick={toggleThemePreference}
+                >
+                  <span aria-hidden="true">
+                    {themePreference === "dark" ? "☾" : "☀"}
+                  </span>
+                  <span>Dark theme</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </header>
         {screen === "menu" ? (
-          <ModeMenu authenticated={user !== null} admin={user?.role === "admin"} guestGuessesRemaining={Math.max(0, 5 - guestGuesses)} onStartMode={startMode} onOpenMultiplayer={openMultiplayer} onOpenDaily={openDaily} onOpenAuth={() => { setAuthRequired(false); setAuthOpen(true); }} onLogout={logout} onOpenAdmin={openAdmin} />
+          <ModeMenu
+            authenticated={user !== null}
+            guestGuessesRemaining={Math.max(0, 5 - guestGuesses)}
+            onStartMode={startMode}
+            onOpenMultiplayer={openMultiplayer}
+            onOpenDaily={openDaily}
+            onOpenAuth={openSignIn}
+          />
         ) : screen === "admin" ? (
           <AdminPanel onHome={showMenu} />
         ) : screen === "daily" ? (

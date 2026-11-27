@@ -62,7 +62,13 @@ export function SoloGame({
   onShareTwoMinutes,
 }: SoloGameProps) {
   return (
-    <>
+    <section className="practice-session" aria-labelledby="exercise-title">
+      <div className="session-heading">
+        <button className="header-button" id="homeButton" type="button" onClick={onHome}>
+          <span aria-hidden="true">←</span> Home
+        </button>
+        <span>{timedMode ? "Two-minute challenge" : "Practice"}</span>
+      </div>
       <div className="stats" id="stats">
         {timedMode ? (
           <div className="timer" id="timer" aria-hidden="true">
@@ -82,26 +88,26 @@ export function SoloGame({
         </div>
       </div>
 
-      <div
-        className={`date-display${dateHidden ? " date-hidden" : ""}`}
-        id="dateDisplay"
-        aria-live="polite"
-      >
-        {currentDate?.label}
+      <div className="exercise-prompt">
+        <h1 id="exercise-title">Which day of the week?</h1>
+        <div className="exercise-date">
+          <div
+            className={`date-display${dateHidden ? " date-hidden" : ""}`}
+            id="dateDisplay"
+            lang="fr"
+            aria-live="polite"
+          >
+            {currentDate?.label}
+          </div>
+          {dateHidden ? (
+            <button className="header-button reveal-button" type="button" onClick={onRevealDate}>
+              Show date
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {dateHidden ? (
-        <button
-          className="control-button icon-button reveal-button"
-          type="button"
-          aria-label="Show date"
-          onClick={onRevealDate}
-        >
-          <span aria-hidden="true">👁️</span>
-        </button>
-      ) : null}
-
-      <div className="days" id="dayButtons" aria-label="Choisir un jour de la semaine">
+      <div className="days" id="dayButtons" role="group" aria-label="Choose a weekday">
         {days.map((day) => {
           const isCorrectAnswer = selectedDay !== null && day === currentAnswer;
           const isIncorrectSelection =
@@ -123,14 +129,19 @@ export function SoloGame({
               disabled={disableDayButtons}
               onClick={() => onGuess(day)}
             >
-              {day}
+              <span lang="fr">{day}</span>
             </button>
           );
         })}
       </div>
 
       <p className={`result ${resultState}`} id="result" aria-live="polite">
-        {resultText}
+        {resultState !== "idle" ? (
+          <>
+            {resultText}
+            {resultState === "error" ? <> · The answer was <span lang="fr">{currentAnswer}</span>.</> : null}
+          </>
+        ) : null}
       </p>
 
       {!timedMode && bestGuess !== null ? (
@@ -153,59 +164,50 @@ export function SoloGame({
 
       {showEndControls ? (
         <div className="end-controls" id="endControls">
-          <button
-            className="control-button icon-button"
-            id="homeButton"
-            type="button"
-            aria-label="Home"
-            onClick={onHome}
-          >
-            <span aria-hidden="true">🏠</span>
-          </button>
           {showReplay ? (
             <button
-              className="control-button icon-button"
+              className="control-button text-button"
               id="replayButton"
               type="button"
               aria-label="Next date"
               onClick={onNext}
             >
-              <span aria-hidden="true">⏭️</span>
+              Next date <span aria-hidden="true">→</span>
             </button>
           ) : null}
           {!timedMode && currentDate !== null ? (
             <button
-              className="control-button icon-button"
+              className="control-button text-button secondary"
               type="button"
               aria-label="Share date"
               onClick={onShareCurrentDate}
             >
-              <span aria-hidden="true">🔗</span>
+              Share
             </button>
           ) : null}
           {timedMode && timedFinished ? (
             <button
-              className="control-button icon-button"
+              className="control-button text-button secondary"
               type="button"
               aria-label="Share challenge"
               onClick={onShareTwoMinutes}
             >
-              <span aria-hidden="true">🔗</span>
+              Share
             </button>
           ) : null}
           {showReset ? (
             <button
-              className="control-button icon-button"
+              className="control-button text-button"
               id="resetButton"
               type="button"
-              aria-label="Reset"
+              aria-label="Play again"
               onClick={onReset}
             >
-              <span aria-hidden="true">🔄</span>
+              Play again
             </button>
           ) : null}
         </div>
       ) : null}
-    </>
+    </section>
   );
 }
